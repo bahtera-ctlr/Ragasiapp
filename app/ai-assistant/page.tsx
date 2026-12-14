@@ -67,7 +67,21 @@ const tanggal = (s: string | null | undefined) => {
   if (isNaN(d.getTime())) return s;
   return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
 };
-const hariSejak = (s: string | null | undefined) => {
+/** Tanggal pendek untuk HP, mis. "16 Sep". */
+const tanggalPendek = (s: string | null | undefined) => {
+  if (!s) return '-';
+  const d = new Date(s.length <= 10 ? s + 'T00:00:00' : s);
+  if (isNaN(d.getTime())) return s;
+  return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', timeZone: 'Asia/Jakarta' });
+};
+/** Rupiah ringkas untuk HP, mis. "Rp 12,0 jt" / "Rp 850 rb". */
+const rupiahRingkas = (n: number | null | undefined) => {
+  if (n == null) return '-';
+  if (Math.abs(n) >= 1_000_000) return 'Rp ' + (n / 1_000_000).toLocaleString('id-ID', { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + ' jt';
+  if (Math.abs(n) >= 1_000) return 'Rp ' + Math.round(n / 1_000).toLocaleString('id-ID') + ' rb';
+  return rupiah(n);
+};
+const hariSejak =(s: string | null | undefined) => {
   if (!s) return null;
   const d = new Date(s.length <= 10 ? s + 'T00:00:00+07:00' : s);
   if (isNaN(d.getTime())) return null;
@@ -131,36 +145,36 @@ function AnalisisCard({ a }: { a: Analisis }) {
           ME: {a.outlet?.me ?? '-'} · Cluster: {a.outlet?.cluster ?? '-'}
           {a.outlet?.panel && a.outlet.panel.length > 1 ? ` · Panel: ${a.outlet.panel.join(', ')}` : ''}
         </p>
-        <p className="text-xs text-gray-400 mt-1">
+        <p className="hidden md:block text-xs text-gray-400 mt-1">
           Histori: {tanggal(a.periode?.histori_mulai)} – {tanggal(a.periode?.histori_akhir)} ({a.periode?.bulan_data_tersedia ?? '-'} bulan data)
           · Bulan berjalan: {a.periode?.bulan_berjalan ?? '-'}
         </p>
-        <p className={`text-xs mt-1 ${umurZahir != null && umurZahir > 7 ? 'text-yellow-400' : 'text-gray-400'}`}>
+        <p className={`text-[11px] md:text-xs mt-1 ${umurZahir != null && umurZahir > 7 ? 'text-yellow-400' : 'text-gray-400'}`}>
           Faktur Zahir terakhir: {tanggal(a.data_terakhir?.faktur_zahir_terakhir)}
           {umurZahir != null && umurZahir > 7 ? ` (⚠️ ${umurZahir} hari lalu, data mungkin belum terbaru)` : ''}
           {' · '}Stok diperbarui: {tanggal(a.data_terakhir?.stok_diperbarui)}
         </p>
-        <div className="flex flex-wrap gap-2 mt-2 text-xs">
-          <span className="px-2 py-1 rounded bg-gray-800">Pernah dibeli: {r.barang_pernah_dibeli ?? 0}</span>
-          <span className="px-2 py-1 rounded bg-gray-800">Sudah dipesan bulan ini: {r.sudah_dipesan_bulan_ini ?? 0}</span>
+        <div className="flex flex-wrap gap-1.5 md:gap-2 mt-2 text-[11px] md:text-xs">
           <span className="px-2 py-1 rounded bg-green-900/60">Peluang (stok ada): {r.kandidat_stok_tersedia ?? 0}</span>
+          <span className="px-2 py-1 rounded bg-gray-800">Sudah order bln ini: {r.sudah_dipesan_bulan_ini ?? 0}</span>
+          <span className="px-2 py-1 rounded bg-gray-800">Pernah dibeli: {r.barang_pernah_dibeli ?? 0}</span>
           <span className="px-2 py-1 rounded bg-gray-800">Stok kosong: {r.stok_kosong ?? 0}</span>
           {(r.tidak_ada_di_katalog ?? 0) > 0 && (
-            <span className="px-2 py-1 rounded bg-gray-800">Tidak ada di katalog: {r.tidak_ada_di_katalog}</span>
+            <span className="hidden md:inline px-2 py-1 rounded bg-gray-800">Tidak ada di katalog: {r.tidak_ada_di_katalog}</span>
           )}
         </div>
       </div>
 
       {rows.length > 0 && (
-        <div className="p-3 border-b border-gray-800 flex flex-wrap items-center gap-2 justify-between">
-          <p className="text-xs text-gray-400">
+        <div className="p-3 border-b border-gray-800 flex flex-col md:flex-row md:items-center gap-2 md:justify-between">
+          <p className="text-[11px] md:text-xs text-gray-400">
             {adaHargaCluster && info?.cluster_dikenal
               ? `Harga ${info.cluster} = harga jual dikurangi diskon reguler cluster ${info.cluster} (sama dengan menu Daftar Harga).`
               : 'Cluster outlet tidak dikenal (bukan C1/C2/C3): harga yang disalin adalah harga jual sebelum diskon.'}
           </p>
           <button
             onClick={handleCopy}
-            className={`shrink-0 px-3 py-1.5 rounded text-sm font-medium transition-colors ${
+            className={`order-first md:order-none w-full md:w-auto shrink-0 px-3 py-2 md:py-1.5 rounded text-sm font-medium transition-colors ${
               copyStatus === 'ok' ? 'bg-green-700' : copyStatus === 'gagal' ? 'bg-red-700' : 'bg-blue-600 hover:bg-blue-700'
             }`}
           >
@@ -194,10 +208,7 @@ function AnalisisCard({ a }: { a: Analisis }) {
                 {rows.map((row) => (
                   <tr key={row.no} className="border-t border-gray-800 align-top">
                     <td className="p-2 text-gray-400">{row.no}</td>
-                    <td className="p-2">
-                      <p className="text-white">{row.nama_barang}</p>
-                      <p className="text-xs text-gray-500 mt-0.5">{row.alasan}</p>
-                    </td>
+                    <td className="p-2 text-white">{row.nama_barang}</td>
                     <td className="p-2 text-right whitespace-nowrap font-medium text-white">{rupiah(row.total_nilai)}</td>
                     <td className="p-2 text-right">{row.frekuensi}x</td>
                     <td className="p-2 whitespace-nowrap">{tanggal(row.terakhir_dibeli)}</td>
@@ -220,21 +231,24 @@ function AnalisisCard({ a }: { a: Analisis }) {
           {/* HP: kartu */}
           <div className="md:hidden divide-y divide-gray-800">
             {rows.map((row) => (
-              <div key={row.no} className="p-3 text-sm">
-                <p className="text-white font-medium">{row.no}. {row.nama_barang}</p>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-2 text-xs text-gray-300">
-                  <span className="col-span-2 text-white">Total 6 bulan: {rupiah(row.total_nilai)}</span>
-                  <span>Frekuensi: {row.frekuensi}x</span>
-                  <span>Terakhir: {tanggal(row.terakhir_dibeli)}</span>
-                  <span>Rata qty: {angka(row.rata_qty)} {row.satuan ?? ''}</span>
-                  <span>Stok: {angka(row.stok)}</span>
-                  <span>Harga jual: {rupiah(row.harga_jual)}</span>
-                  <span className="text-white">
-                    {labelHarga}: {rupiah(hargaTawar(row))}{row.diskon_cluster ? ` (disk ${row.diskon_cluster}%)` : ''}
-                  </span>
-                  <span className="text-green-400">Potensi: {rupiah(row.estimasi_potensi)}</span>
+              <div key={row.no} className="flex gap-2 px-3 py-2.5">
+                <span className="w-5 shrink-0 pt-0.5 text-xs text-gray-500">{row.no}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium leading-snug text-white break-words">{row.nama_barang}</p>
+                  <div className="mt-1 flex items-baseline justify-between gap-2">
+                    <p className="text-sm text-white whitespace-nowrap">
+                      {rupiah(hargaTawar(row))}
+                      {row.satuan_harga && <span className="text-xs text-gray-400">/{row.satuan_harga}</span>}
+                      {row.diskon_cluster ? <span className="ml-1 text-[11px] text-yellow-400">-{row.diskon_cluster}%</span> : null}
+                    </p>
+                    <p className="text-xs text-gray-400 whitespace-nowrap">
+                      6 bln <span className="font-semibold text-green-400">{rupiahRingkas(row.total_nilai)}</span>
+                    </p>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-gray-400">
+                    {row.frekuensi}x beli · terakhir {tanggalPendek(row.terakhir_dibeli)} · rata {angka(row.rata_qty)} {row.satuan ?? ''} · stok {angka(row.stok)}
+                  </p>
                 </div>
-                <p className="text-xs text-gray-500 mt-2">{row.alasan}</p>
               </div>
             ))}
           </div>
@@ -242,7 +256,8 @@ function AnalisisCard({ a }: { a: Analisis }) {
       )}
       <p className="px-3 py-2 text-[11px] text-gray-500 border-t border-gray-800">
         Angka di atas diambil langsung dari database (histori Zahir, pesanan CRM, dan stok), bukan ditulis oleh AI.
-        Urutan berdasarkan total nilai pembelian selama periode histori. Estimasi potensi = rata-rata nilai pembelian per faktur.
+        Urutan berdasarkan total nilai pembelian selama periode histori.
+        <span className="hidden md:inline"> Estimasi potensi = rata-rata nilai pembelian per faktur.</span>
       </p>
     </div>
   );
@@ -357,7 +372,7 @@ export default function AiAssistantPage() {
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-5xl mx-auto px-3 py-4 space-y-4">
+      <main className="flex-1 w-full max-w-5xl mx-auto px-2 md:px-3 py-4 space-y-4">
         {chat.length === 0 && (
           <div className="text-center text-gray-400 mt-8 space-y-4">
             <p className="text-lg text-white">👋 Halo, saya Si Joni!</p>
@@ -388,7 +403,7 @@ export default function AiAssistantPage() {
               className={
                 m.role === 'user'
                   ? `max-w-[85%] rounded-lg px-3 py-2 text-sm ${m.isError ? 'bg-gray-800 text-gray-400' : 'bg-blue-700'}`
-                  : `w-full rounded-lg px-3 py-2 text-sm ${m.isError ? 'bg-red-950 text-red-300' : 'bg-gray-900'}`
+                  : `w-full rounded-lg px-2 md:px-3 py-2 text-sm ${m.isError ? 'bg-red-950 text-red-300' : 'bg-gray-900'}`
               }
             >
               <p className="whitespace-pre-wrap break-words">
