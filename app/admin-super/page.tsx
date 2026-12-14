@@ -1455,7 +1455,13 @@ export default function AdminSuperDashboard() {
               <h1 className="text-3xl font-bold text-white">Super Admin Dashboard</h1>
               <p className="text-gray-400 text-sm mt-1">Manajemen Sistem & Penjualan</p>
             </div>
-            <div className="flex items-center gap-6">
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => router.push('/ai-assistant')}
+                className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg font-medium transition"
+              >
+                🤖 Si Joni
+              </button>
               <button
                 onClick={handleLogout}
                 className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-medium transition"
@@ -2474,7 +2480,7 @@ export default function AdminSuperDashboard() {
               { label: 'Admin Logistik (Masuk)', desc: 'Packing & verifikasi barang', icon: '📦', path: '/admin-logistik-in' },
               { label: 'Admin Ekspedisi', desc: 'Rencanakan & update pengiriman', icon: '🚚', path: '/admin-logistik-out' },
               { label: 'Petugas Ekspedisi', desc: 'Lihat riwayat pengiriman', icon: '📋', path: '/petugas-ekspedisi' },
-              { label: 'AI Assistant', desc: 'Peluang barang per outlet (AI)', icon: '🤖', path: '/ai-assistant' },
+              { label: 'Si Joni (AI Assistant)', desc: 'Peluang barang per outlet (AI)', icon: '🤖', path: '/ai-assistant' },
             ].map((page) => (
               <div key={page.path} className="bg-gray-900 border border-gray-800 rounded-xl p-5 flex flex-col gap-3 hover:border-purple-600 transition-colors">
                 <div className="text-3xl">{page.icon}</div>

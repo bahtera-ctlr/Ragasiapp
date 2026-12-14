@@ -326,8 +326,8 @@ export default function AiAssistantPage() {
     <div className="min-h-screen bg-black text-white flex flex-col">
       <header className="sticky top-0 z-10 bg-gray-950 border-b border-gray-800 px-4 py-3 flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <h1 className="text-lg font-bold">🤖 AI Assistant</h1>
-          <p className="text-xs text-gray-400 truncate">Sales Intelligence · peluang barang per outlet</p>
+          <h1 className="text-lg font-bold">🤖 Si Joni</h1>
+          <p className="text-xs text-gray-400 truncate">AI Assistant · peluang barang per outlet</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {kuota && (
@@ -356,6 +356,7 @@ export default function AiAssistantPage() {
       <main className="flex-1 w-full max-w-5xl mx-auto px-3 py-4 space-y-4">
         {chat.length === 0 && (
           <div className="text-center text-gray-400 mt-8 space-y-4">
+            <p className="text-lg text-white">👋 Halo, saya Si Joni!</p>
             <p className="text-sm">
               Tanyakan barang yang biasa dibeli sebuah outlet tetapi belum dipesan bulan ini dan stoknya tersedia.
               Sebutkan nama outlet atau NIO.
@@ -372,7 +373,7 @@ export default function AiAssistantPage() {
               ))}
             </div>
             <p className="text-[11px] text-gray-500">
-              AI hanya membaca data. AI tidak bisa membuat, mengubah, atau menghapus order.
+              Si Joni hanya membaca data, tidak bisa membuat, mengubah, atau menghapus order.
             </p>
           </div>
         )}
@@ -413,7 +414,7 @@ export default function AiAssistantPage() {
           </div>
         ))}
 
-        {sending && <p className="text-sm text-gray-400 animate-pulse">AI sedang menganalisis data…</p>}
+        {sending && <p className="text-sm text-gray-400 animate-pulse">Si Joni sedang menganalisis data…</p>}
         <div ref={bottomRef} />
       </main>
 
@@ -429,7 +430,7 @@ export default function AiAssistantPage() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             maxLength={2000}
-            placeholder="Contoh: peluang barang untuk outlet Evita"
+            placeholder="Tanya Si Joni, contoh: peluang barang untuk outlet Evita"
             className="flex-1 min-w-0 rounded bg-gray-900 border border-gray-700 px-3 py-2 text-sm focus:outline-none focus:border-blue-600"
           />
           <button

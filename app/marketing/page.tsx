@@ -882,7 +882,7 @@ Terima kasih!
             onClick={() => router.push('/ai-assistant')}
             className="py-2 px-3 sm:px-4 rounded-lg font-medium text-sm bg-purple-600 hover:bg-purple-700 text-white transition-colors text-center"
           >
-            🤖 AI Assistant
+            🤖 Si Joni
           </button>
           <button
             onClick={() => router.push(userProfile?.role === 'super_admin' ? '/admin-super' : '/dashboard')}
