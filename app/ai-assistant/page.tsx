@@ -21,6 +21,8 @@ type Rekomendasi = {
   stok: number | null;
   estimasi_potensi: number | null;
   alasan: string;
+  diskon_cluster?: number | null;
+  harga_cluster?: number | null;
 };
 
 type Analisis = {
@@ -36,6 +38,7 @@ type Analisis = {
     ditampilkan?: number;
   };
   rekomendasi?: Rekomendasi[];
+  harga_cluster_info?: { cluster: string | null; cluster_dikenal: boolean };
 };
 
 type OutletPilihan = { nio: string; nio_dasar: string; nama: string; me: string | null; cluster: string | null };
@@ -70,10 +73,52 @@ const hariSejak = (s: string | null | undefined) => {
   return Math.floor((Date.now() - d.getTime()) / 86400000);
 };
 
+/** Harga yang ditawarkan: harga cluster jika ada, jika tidak harga jual (HJR). */
+const hargaTawar = (row: Rekomendasi) => row.harga_cluster ?? row.harga_jual;
+
+/** Teks penawaran untuk ditempel ke WhatsApp: hanya nama barang & harga. */
+function teksPenawaran(rows: Rekomendasi[]) {
+  return rows
+    .map((row, i) => {
+      const harga = hargaTawar(row);
+      const satuan = row.satuan_harga ? `/${row.satuan_harga}` : '';
+      return `${i + 1}. ${row.nama_barang} - ${harga == null ? 'harga belum tersedia' : rupiah(harga) + satuan}`;
+    })
+    .join('\n');
+}
+
+async function salinTeks(teks: string) {
+  try {
+    await navigator.clipboard.writeText(teks);
+    return true;
+  } catch {
+    // Cadangan untuk browser HP lama
+    const ta = document.createElement('textarea');
+    ta.value = teks;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  }
+}
+
 function AnalisisCard({ a }: { a: Analisis }) {
   const rows = a.rekomendasi ?? [];
   const r = a.ringkasan ?? {};
   const umurZahir = hariSejak(a.data_terakhir?.faktur_zahir_terakhir);
+  const info = a.harga_cluster_info;
+  const adaHargaCluster = rows.some((row) => row.harga_cluster != null);
+  const labelHarga = info?.cluster_dikenal ? `Harga ${info.cluster}` : 'Harga';
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'ok' | 'gagal'>('idle');
+
+  const handleCopy = async () => {
+    const ok = await salinTeks(teksPenawaran(rows));
+    setCopyStatus(ok ? 'ok' : 'gagal');
+    setTimeout(() => setCopyStatus('idle'), 2500);
+  };
 
   return (
     <div className="mt-3 rounded-lg border border-gray-700 bg-gray-950 overflow-hidden">
@@ -105,6 +150,24 @@ function AnalisisCard({ a }: { a: Analisis }) {
         </div>
       </div>
 
+      {rows.length > 0 && (
+        <div className="p-3 border-b border-gray-800 flex flex-wrap items-center gap-2 justify-between">
+          <p className="text-xs text-gray-400">
+            {adaHargaCluster && info?.cluster_dikenal
+              ? `Harga ${info.cluster} = harga jual dikurangi diskon reguler cluster ${info.cluster} (sama dengan menu Daftar Harga).`
+              : 'Cluster outlet tidak dikenal (bukan C1/C2/C3): harga yang disalin adalah harga jual sebelum diskon.'}
+          </p>
+          <button
+            onClick={handleCopy}
+            className={`shrink-0 px-3 py-1.5 rounded text-sm font-medium transition-colors ${
+              copyStatus === 'ok' ? 'bg-green-700' : copyStatus === 'gagal' ? 'bg-red-700' : 'bg-blue-600 hover:bg-blue-700'
+            }`}
+          >
+            {copyStatus === 'ok' ? '✅ Tersalin' : copyStatus === 'gagal' ? 'Gagal menyalin' : `📋 Copy ${rows.length} barang + harga`}
+          </button>
+        </div>
+      )}
+
       {rows.length === 0 ? (
         <p className="p-3 text-sm text-gray-400">Tidak ada rekomendasi barang untuk outlet ini.</p>
       ) : (
@@ -120,6 +183,7 @@ function AnalisisCard({ a }: { a: Analisis }) {
                   <th className="p-2 text-left">Terakhir Dibeli</th>
                   <th className="p-2 text-right">Rata-rata Qty</th>
                   <th className="p-2 text-right">Harga Jual</th>
+                  <th className="p-2 text-right">{labelHarga}</th>
                   <th className="p-2 text-right">Stok</th>
                   <th className="p-2 text-right">Estimasi Potensi</th>
                 </tr>
@@ -137,6 +201,10 @@ function AnalisisCard({ a }: { a: Analisis }) {
                     <td className="p-2 text-right whitespace-nowrap">{angka(row.rata_qty)} {row.satuan ?? ''}</td>
                     <td className="p-2 text-right whitespace-nowrap">
                       {rupiah(row.harga_jual)}{row.satuan_harga ? ` /${row.satuan_harga}` : ''}
+                    </td>
+                    <td className="p-2 text-right whitespace-nowrap">
+                      {rupiah(hargaTawar(row))}
+                      {row.diskon_cluster ? <span className="block text-[11px] text-yellow-400">disk {row.diskon_cluster}%</span> : null}
                     </td>
                     <td className="p-2 text-right">{angka(row.stok)}</td>
                     <td className="p-2 text-right whitespace-nowrap text-green-400">{rupiah(row.estimasi_potensi)}</td>
@@ -156,7 +224,10 @@ function AnalisisCard({ a }: { a: Analisis }) {
                   <span>Terakhir: {tanggal(row.terakhir_dibeli)}</span>
                   <span>Rata qty: {angka(row.rata_qty)} {row.satuan ?? ''}</span>
                   <span>Stok: {angka(row.stok)}</span>
-                  <span>Harga: {rupiah(row.harga_jual)}</span>
+                  <span>Harga jual: {rupiah(row.harga_jual)}</span>
+                  <span className="text-white">
+                    {labelHarga}: {rupiah(hargaTawar(row))}{row.diskon_cluster ? ` (disk ${row.diskon_cluster}%)` : ''}
+                  </span>
                   <span className="text-green-400">Potensi: {rupiah(row.estimasi_potensi)}</span>
                 </div>
                 <p className="text-xs text-gray-500 mt-2">{row.alasan}</p>

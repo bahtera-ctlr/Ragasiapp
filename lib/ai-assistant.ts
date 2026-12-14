@@ -7,6 +7,7 @@
  */
 import type Anthropic from '@anthropic-ai/sdk';
 import { supabaseAdmin } from './supabase-admin';
+import { computeDiscountRate } from './cluster-discount';
 
 // ---------- Konfigurasi (bisa diubah lewat Environment Variables Vercel) ----------
 export const AI_MODEL = process.env.AI_MODEL || 'claude-haiku-5-5';
@@ -84,6 +85,7 @@ Cara kerja:
    - jika menyebut barang dengan estimasi potensi besar tetapi hanya dibeli 1 kali, katakan bahwa itu pembelian sekali (bukan rutin),
    - jika ada, jumlah barang rutin yang stoknya kosong,
    - jika data faktur Zahir terakhir sudah lebih dari 7 hari, ingatkan bahwa data mungkin belum mencakup pesanan terbaru.
+   Arti angka "ringkasan" (semuanya khusus outlet ini, bukan seluruh katalog): barang_pernah_dibeli = jenis barang yang dibeli outlet ini di periode histori; sudah_dipesan_bulan_ini = dari barang itu, yang sudah dipesan bulan ini; kandidat_stok_tersedia = yang belum dipesan dan stoknya ada (peluang); stok_kosong = barang rutin outlet ini yang belum dipesan tetapi stok Ragasi kosong (contohnya di contoh_stok_kosong); tidak_ada_di_katalog = barang yang tidak ditemukan di daftar produk.
    Jika rekomendasi kosong, sampaikan dengan jujur dan jelaskan sebabnya berdasarkan ringkasan (misalnya semua sudah dipesan bulan ini atau stok kosong).
 
 Aturan penting:
@@ -174,5 +176,51 @@ export async function runTool(name: string, input: unknown): Promise<ToolRun> {
     return fail(`Alat tidak dikenal: ${name}`);
   } catch {
     return fail('Terjadi kesalahan saat menjalankan alat');
+  }
+}
+
+// ---------- Harga sesuai cluster outlet (untuk tombol Copy penawaran) ----------
+// Memakai computeDiscountRate yang SAMA dengan menu Daftar Harga & sales order,
+// dengan nilai pembelian representatif Rp 100.000 (diskon "reguler", sama seperti Daftar Harga).
+const REGULAR_SUBTOTAL = 100000;
+
+/**
+ * Menambahkan diskon_cluster & harga_cluster ke tiap baris rekomendasi.
+ * Dihitung di server dari tabel products (golongan_barang, program) — bukan oleh AI.
+ * Jika gagal, analisis dikembalikan apa adanya (fitur lama tetap jalan).
+ */
+export async function addClusterPrices(analysis: Record<string, unknown>): Promise<Record<string, unknown>> {
+  try {
+    const outlet = (analysis.outlet ?? {}) as { cluster?: string | null };
+    const cluster = (outlet.cluster ?? '').toString().trim().toUpperCase() || null;
+    const rows = (analysis.rekomendasi ?? []) as Array<Record<string, unknown>>;
+    const nbs = rows.map((r) => r.nomor_barang).filter((v): v is string => typeof v === 'string' && v !== '');
+    if (rows.length === 0 || nbs.length === 0) return analysis;
+
+    const { data, error } = await supabaseAdmin
+      .from('products')
+      .select('nomor_barang, golongan_barang, program')
+      .in('nomor_barang', nbs);
+    if (error) return analysis;
+
+    const info = new Map((data ?? []).map((p) => [String(p.nomor_barang), p]));
+    const rekomendasi = rows.map((r) => {
+      const p = info.get(String(r.nomor_barang));
+      const hjr = typeof r.harga_jual === 'number' ? r.harga_jual : Number(r.harga_jual);
+      if (!p || !Number.isFinite(hjr) || hjr <= 0) return { ...r, diskon_cluster: null, harga_cluster: null };
+      const rate = computeDiscountRate(cluster, p.golongan_barang, p.program, REGULAR_SUBTOTAL);
+      return { ...r, diskon_cluster: rate, harga_cluster: Math.round(hjr - (hjr * rate) / 100) };
+    });
+
+    return {
+      ...analysis,
+      rekomendasi,
+      harga_cluster_info: {
+        cluster,
+        cluster_dikenal: cluster === 'C1' || cluster === 'C2' || cluster === 'C3',
+      },
+    };
+  } catch {
+    return analysis;
   }
 }

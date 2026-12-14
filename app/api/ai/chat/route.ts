@@ -11,6 +11,7 @@ import {
   AI_MONTHLY_BUDGET_USD,
   AI_TOOLS,
   SYSTEM_PROMPT,
+  addClusterPrices,
   addUsage,
   emptyUsage,
   estimateCostUsd,
@@ -194,7 +195,7 @@ export async function POST(request: Request) {
 
   return NextResponse.json({
     reply,
-    analisis: lastAnalysis ?? null,
+    analisis: lastAnalysis ? await addClusterPrices(lastAnalysis) : null,
     pilihan_outlet: pilihanOutlet ?? null,
     kuota: { terpakai_hari_ini: (usedToday ?? 0) + 1, batas_harian: AI_DAILY_LIMIT_PER_USER },
   });
