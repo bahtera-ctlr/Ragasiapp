@@ -109,6 +109,7 @@ $$;
 --
 -- Aturan:
 --   * Histori   = invoice_history 6 bulan penuh sebelum bulan ini (WIB).
+--     (bulan_data_tersedia = jumlah bulan yang benar-benar ada datanya)
 --   * Sudah dipesan bulan ini = invoice_history bulan ini
 --     + pesanan CRM bulan ini yang invoice-nya draft/posted/released/paid.
 --   * Stok      = products.stok > 0 (sudah dikurangi pesanan CRM oleh trigger).
@@ -131,6 +132,7 @@ DECLARE
   v_limit       INT  := LEAST(GREATEST(coalesce(p_limit, 20), 1), 50);
   v_outlet      JSONB;
   v_result      JSONB;
+  v_bln_data    INT;
 BEGIN
   IF v_dasar !~ '^\d+$' THEN
     RETURN jsonb_build_object('error', 'NIO tidak valid: ' || coalesce(p_nio, '(kosong)'));
@@ -154,6 +156,11 @@ BEGIN
   IF v_outlet IS NULL OR v_outlet->>'nama' IS NULL THEN
     RETURN jsonb_build_object('error', 'Outlet dengan NIO ' || v_dasar || ' tidak ditemukan');
   END IF;
+
+  -- Berapa bulan data histori yang benar-benar tersedia di periode ini (maks 6)
+  SELECT count(DISTINCT date_trunc('month', h.tgl))::INT INTO v_bln_data
+  FROM invoice_history h
+  WHERE h.tgl >= v_mulai AND h.tgl < v_bulan_ini;
 
   WITH
   -- Baris histori 6 bulan terakhir (sebelum bulan ini)
@@ -273,6 +280,7 @@ BEGIN
       'histori_mulai', v_mulai,
       'histori_akhir', (v_bulan_ini - 1),
       'bulan_berjalan', to_char(v_bulan_ini, 'YYYY-MM'),
+      'bulan_data_tersedia', v_bln_data,
       'hari_ini', v_today
     ),
     'data_terakhir', jsonb_build_object(
@@ -301,8 +309,8 @@ BEGIN
                'satuan_harga', r.satuan_produk,
                'stok', r.stok,
                'estimasi_potensi', r.rata_nilai,
-               'alasan', format('Dibeli %s dari 6 bulan terakhir (%s faktur), terakhir %s; belum dipesan bulan ini.',
-                                r.bulan_aktif, r.frekuensi, to_char(r.terakhir, 'DD/MM/YYYY'))
+               'alasan', format('Dibeli di %s dari %s bulan data histori (%s faktur), terakhir %s; belum dipesan bulan ini.',
+                                r.bulan_aktif, v_bln_data, r.frekuensi, to_char(r.terakhir, 'DD/MM/YYYY'))
              ) ORDER BY r.no)
       FROM rekom r
       WHERE r.no <= v_limit
