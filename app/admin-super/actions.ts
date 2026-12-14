@@ -2,6 +2,16 @@
 
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { UserRole } from '@/lib/auth';
+import { verifyAccessToken } from '@/lib/server-auth';
+
+/**
+ * Semua aksi di file ini memakai service role key (melewati RLS),
+ * jadi WAJIB memastikan pemanggilnya super_admin yang sedang login.
+ */
+async function requireSuperAdmin(accessToken: string | null | undefined) {
+  const auth = await verifyAccessToken(accessToken, ['super_admin']);
+  return auth.ok ? null : auth.error;
+}
 
 export type CreateUserInput = {
   email: string;
@@ -20,8 +30,11 @@ export type UpdateUserInput = {
 /**
  * Server Action: Create a new user (Super Admin only)
  */
-export async function createUserAction(input: CreateUserInput) {
+export async function createUserAction(input: CreateUserInput, accessToken: string | null) {
   try {
+    const denied = await requireSuperAdmin(accessToken);
+    if (denied) return { success: false, error: denied, data: null };
+
     // Create user in Supabase Auth
     const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
       email: input.email,
@@ -88,8 +101,11 @@ export async function createUserAction(input: CreateUserInput) {
 /**
  * Server Action: Get all users (Super Admin only)
  */
-export async function getAllUsersAction() {
+export async function getAllUsersAction(accessToken: string | null) {
   try {
+    const denied = await requireSuperAdmin(accessToken);
+    if (denied) return { success: false, error: denied, data: null };
+
     const { data, error } = await supabaseAdmin
       .from('users')
       .select('*')
@@ -120,8 +136,11 @@ export async function getAllUsersAction() {
 /**
  * Server Action: Update user details (Super Admin only)
  */
-export async function updateUserAction(input: UpdateUserInput) {
+export async function updateUserAction(input: UpdateUserInput, accessToken: string | null) {
   try {
+    const denied = await requireSuperAdmin(accessToken);
+    if (denied) return { success: false, error: denied };
+
     const updateData: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
     };
@@ -157,8 +176,11 @@ export async function updateUserAction(input: UpdateUserInput) {
 /**
  * Server Action: Deactivate user (Super Admin only)
  */
-export async function deactivateUserAction(userId: string) {
+export async function deactivateUserAction(userId: string, accessToken: string | null) {
   try {
+    const denied = await requireSuperAdmin(accessToken);
+    if (denied) return { success: false, error: denied };
+
     const { error } = await supabaseAdmin
       .from('users')
       .update({
@@ -189,8 +211,11 @@ export async function deactivateUserAction(userId: string) {
 /**
  * Server Action: Activate user (Super Admin only)
  */
-export async function activateUserAction(userId: string) {
+export async function activateUserAction(userId: string, accessToken: string | null) {
   try {
+    const denied = await requireSuperAdmin(accessToken);
+    if (denied) return { success: false, error: denied };
+
     const { error } = await supabaseAdmin
       .from('users')
       .update({
@@ -221,8 +246,11 @@ export async function activateUserAction(userId: string) {
 /**
  * Server Action: Delete user (Super Admin only)
  */
-export async function deleteUserAction(userId: string) {
+export async function deleteUserAction(userId: string, accessToken: string | null) {
   try {
+    const denied = await requireSuperAdmin(accessToken);
+    if (denied) return { success: false, error: denied };
+
     // Delete from database first
     const { error: dbError } = await supabaseAdmin
       .from('users')

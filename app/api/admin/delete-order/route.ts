@@ -1,17 +1,20 @@
-import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
+import { supabaseAdmin } from '@/lib/supabase-admin';
+import { getBearerToken, verifyAccessToken } from '@/lib/server-auth';
 
 export async function DELETE(request: Request) {
-  const { id } = await request.json();
-
-  if (!id) {
-    return NextResponse.json({ error: 'id required' }, { status: 400 });
+  // Hanya super_admin yang login yang boleh menghapus order
+  const auth = await verifyAccessToken(getBearerToken(request), ['super_admin']);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
-  const supabaseAdmin = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
+  const body = await request.json().catch(() => null);
+  const id = body?.id;
+
+  if (!id || typeof id !== 'string') {
+    return NextResponse.json({ error: 'id required' }, { status: 400 });
+  }
 
   const { error } = await supabaseAdmin
     .from('orders')

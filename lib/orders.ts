@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { getAccessToken } from './auth';
 
 export interface OrderItem {
   product_id: string;
@@ -153,9 +154,10 @@ export async function updateOrder(orderId: string, input: UpdateOrderInput) {
 // DELETE ORDER
 export async function deleteOrder(orderId: string) {
   try {
+    const token = await getAccessToken();
     const res = await fetch('/api/admin/delete-order', {
       method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token ?? ''}` },
       body: JSON.stringify({ id: orderId }),
     });
     const json = await res.json();
@@ -1114,7 +1116,11 @@ export async function deleteAllInvoices() {
 
 export async function deleteAllOrders() {
   try {
-    const res = await fetch('/api/admin/delete-all-orders', { method: 'DELETE' });
+    const token = await getAccessToken();
+    const res = await fetch('/api/admin/delete-all-orders', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token ?? ''}` },
+    });
     const json = await res.json();
     return { error: json.error || null };
   } catch (error) {

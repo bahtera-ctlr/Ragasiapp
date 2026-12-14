@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { logOut } from '@/lib/auth';
+import { logOut, getAccessToken } from '@/lib/auth';
 import { useAuth, useRoleCheck } from '@/lib/hooks';
 import { LoadingSpinner } from '@/app/components/UIComponents';
 import {
@@ -625,7 +625,7 @@ export default function AdminSuperDashboard() {
   const fetchUsers = useCallback(async () => {
     try {
       setLoadingUsers(true);
-      const result = await getAllUsersAction();
+      const result = await getAllUsersAction(await getAccessToken());
       if (result.success && result.data) {
         setUsers(result.data);
       } else {
@@ -1366,7 +1366,7 @@ export default function AdminSuperDashboard() {
     setIsCreatingUser(true);
 
     try {
-      const result = await createUserAction(formData);
+      const result = await createUserAction(formData, await getAccessToken());
       if (result.success) {
         setFormSuccess('User berhasil dibuat!');
         setFormData({
@@ -1412,7 +1412,7 @@ export default function AdminSuperDashboard() {
         userId: editingUser.id,
         name: editFormData.name,
         role: editFormData.role,
-      });
+      }, await getAccessToken());
 
       if (result.success) {
         setShowEditModal(false);
@@ -1438,7 +1438,7 @@ export default function AdminSuperDashboard() {
     setIsDeletingUser(true);
 
     try {
-      const result = await deleteUserAction(userToDelete.id);
+      const result = await deleteUserAction(userToDelete.id, await getAccessToken());
       if (result.success) {
         setShowDeleteConfirm(false);
         setUserToDelete(null);
@@ -1456,8 +1456,8 @@ export default function AdminSuperDashboard() {
   const handleToggleActive = async (user: User) => {
     try {
       const result = user.is_active
-        ? await deactivateUserAction(user.id)
-        : await activateUserAction(user.id);
+        ? await deactivateUserAction(user.id, await getAccessToken())
+        : await activateUserAction(user.id, await getAccessToken());
 
       if (result.success) {
         await fetchUsers();

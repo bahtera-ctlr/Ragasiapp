@@ -87,6 +87,13 @@ export async function logOut() {
   }
 }
 
+// Ambil token login saat ini, untuk dikirim ke API route / server action
+// agar server bisa memverifikasi siapa yang memanggil.
+export async function getAccessToken(): Promise<string | null> {
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token ?? null;
+}
+
 // Get current user
 export async function getCurrentUser() {
   try {
