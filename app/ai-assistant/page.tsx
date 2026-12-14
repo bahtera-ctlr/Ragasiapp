@@ -315,7 +315,11 @@ export default function AiAssistantPage() {
                   : `w-full rounded-lg px-3 py-2 text-sm ${m.isError ? 'bg-red-950 text-red-300' : 'bg-gray-900'}`
               }
             >
-              <p className="whitespace-pre-wrap break-words">{m.content}</p>
+              <p className="whitespace-pre-wrap break-words">
+                {m.content.split(/\*\*(.+?)\*\*/g).map((part, j) =>
+                  j % 2 === 1 ? <strong key={j} className="text-white">{part}</strong> : part
+                )}
+              </p>
 
               {m.pilihan_outlet && m.pilihan_outlet.length > 0 && (
                 <div className="mt-3 flex flex-col gap-2">
