@@ -20,6 +20,7 @@ type Rekomendasi = {
   satuan_harga: string | null;
   stok: number | null;
   estimasi_potensi: number | null;
+  total_nilai?: number | null;
   alasan: string;
   diskon_cluster?: number | null;
   harga_cluster?: number | null;
@@ -179,6 +180,7 @@ function AnalisisCard({ a }: { a: Analisis }) {
                 <tr>
                   <th className="p-2 text-left">No</th>
                   <th className="p-2 text-left">Nama Barang</th>
+                  <th className="p-2 text-right">Total 6 Bln</th>
                   <th className="p-2 text-right">Frekuensi</th>
                   <th className="p-2 text-left">Terakhir Dibeli</th>
                   <th className="p-2 text-right">Rata-rata Qty</th>
@@ -196,6 +198,7 @@ function AnalisisCard({ a }: { a: Analisis }) {
                       <p className="text-white">{row.nama_barang}</p>
                       <p className="text-xs text-gray-500 mt-0.5">{row.alasan}</p>
                     </td>
+                    <td className="p-2 text-right whitespace-nowrap font-medium text-white">{rupiah(row.total_nilai)}</td>
                     <td className="p-2 text-right">{row.frekuensi}x</td>
                     <td className="p-2 whitespace-nowrap">{tanggal(row.terakhir_dibeli)}</td>
                     <td className="p-2 text-right whitespace-nowrap">{angka(row.rata_qty)} {row.satuan ?? ''}</td>
@@ -220,6 +223,7 @@ function AnalisisCard({ a }: { a: Analisis }) {
               <div key={row.no} className="p-3 text-sm">
                 <p className="text-white font-medium">{row.no}. {row.nama_barang}</p>
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-2 text-xs text-gray-300">
+                  <span className="col-span-2 text-white">Total 6 bulan: {rupiah(row.total_nilai)}</span>
                   <span>Frekuensi: {row.frekuensi}x</span>
                   <span>Terakhir: {tanggal(row.terakhir_dibeli)}</span>
                   <span>Rata qty: {angka(row.rata_qty)} {row.satuan ?? ''}</span>
@@ -238,7 +242,7 @@ function AnalisisCard({ a }: { a: Analisis }) {
       )}
       <p className="px-3 py-2 text-[11px] text-gray-500 border-t border-gray-800">
         Angka di atas diambil langsung dari database (histori Zahir, pesanan CRM, dan stok), bukan ditulis oleh AI.
-        Estimasi potensi = rata-rata nilai pembelian per faktur.
+        Urutan berdasarkan total nilai pembelian selama periode histori. Estimasi potensi = rata-rata nilai pembelian per faktur.
       </p>
     </div>
   );

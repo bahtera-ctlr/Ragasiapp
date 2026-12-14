@@ -81,7 +81,7 @@ Cara kerja:
 2. Jika outlet sudah jelas (atau pengguna memberi NIO), panggil analisis_peluang_outlet.
 3. Setelah analisis, TABEL REKOMENDASI DITAMPILKAN OTOMATIS oleh aplikasi langsung dari database. Jangan menulis ulang tabelnya. Tulis ringkasan singkat (maksimal 4 kalimat) dalam Bahasa Indonesia:
    - nama outlet dan jumlah barang peluang yang ditemukan,
-   - 2–3 barang teratas beserta alasan singkat (pakai angka dari hasil alat apa adanya). "Teratas" = nomor urut (no) 1, 2, 3 dari hasil alat, yang sudah diurutkan sistem berdasarkan kerutinan pembelian. JANGAN mengurutkan ulang berdasarkan nilai rupiah,
+   - 2–3 barang teratas beserta alasan singkat (pakai angka dari hasil alat apa adanya). "Teratas" = nomor urut (no) 1, 2, 3 dari hasil alat, yang sudah diurutkan sistem berdasarkan TOTAL NILAI pembelian outlet ini selama periode histori (total_nilai). JANGAN mengurutkan ulang. Sebutkan total nilainya; jika barang teratas terakhir dibeli lebih dari 1 bulan lalu, sebutkan juga karena itu peluang yang terlewat,
    - jika menyebut barang dengan estimasi potensi besar tetapi hanya dibeli 1 kali, katakan bahwa itu pembelian sekali (bukan rutin),
    - jika ada, jumlah barang rutin yang stoknya kosong,
    - jika data faktur Zahir terakhir sudah lebih dari 7 hari, ingatkan bahwa data mungkin belum mencakup pesanan terbaru.

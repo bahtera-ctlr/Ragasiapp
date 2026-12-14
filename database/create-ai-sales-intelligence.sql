@@ -115,7 +115,8 @@ $$;
 --   * Stok      = products.stok > 0 (sudah dikurangi pesanan CRM oleh trigger).
 --   * Barang dicocokkan lewat nomor_barang (NB); jika NB kosong, lewat nama.
 --   * Estimasi potensi = rata-rata nilai Penjualan per faktur (histori nyata).
---   * Urutan: jumlah bulan dibeli, lalu frekuensi faktur, lalu total nilai.
+--   * Urutan: TOTAL NILAI pembelian di periode histori (terbesar dulu),
+--     lalu jumlah bulan dibeli, lalu frekuensi faktur.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.ai_analisis_peluang_outlet(p_nio TEXT, p_limit INT DEFAULT 20)
 RETURNS JSONB
@@ -269,7 +270,7 @@ BEGIN
   ),
   rekom AS (
     SELECT k.*,
-           row_number() OVER (ORDER BY k.bulan_aktif DESC, k.frekuensi DESC, k.total_nilai DESC, k.nama_barang) AS no
+           row_number() OVER (ORDER BY k.total_nilai DESC, k.bulan_aktif DESC, k.frekuensi DESC, k.nama_barang) AS no
     FROM kandidat k
     WHERE NOT k.sudah_dipesan
       AND coalesce(k.stok, 0) > 0
@@ -309,19 +310,21 @@ BEGIN
                'satuan_harga', r.satuan_produk,
                'stok', r.stok,
                'estimasi_potensi', r.rata_nilai,
-               'alasan', format('Dibeli di %s dari %s bulan data histori (%s faktur), terakhir %s; belum dipesan bulan ini.',
+               'total_nilai', r.total_nilai,
+               'alasan', format('Total pembelian Rp %s; dibeli di %s dari %s bulan data histori (%s faktur), terakhir %s; belum dipesan bulan ini.',
+                                replace(to_char(round(r.total_nilai), 'FM999,999,999,990'), ',', '.'),
                                 r.bulan_aktif, v_bln_data, r.frekuensi, to_char(r.terakhir, 'DD/MM/YYYY'))
              ) ORDER BY r.no)
       FROM rekom r
       WHERE r.no <= v_limit
     ), '[]'::JSONB),
     'contoh_stok_kosong', coalesce((
-      SELECT jsonb_agg(x.nama ORDER BY x.bulan_aktif DESC, x.frekuensi DESC)
+      SELECT jsonb_agg(x.nama ORDER BY x.total_nilai DESC)
       FROM (
-        SELECT coalesce(k.nama_produk, k.nama_barang) AS nama, k.bulan_aktif, k.frekuensi
+        SELECT coalesce(k.nama_produk, k.nama_barang) AS nama, k.total_nilai
         FROM kandidat k
         WHERE NOT k.sudah_dipesan AND k.nb_produk IS NOT NULL AND coalesce(k.stok, 0) <= 0
-        ORDER BY k.bulan_aktif DESC, k.frekuensi DESC
+        ORDER BY k.total_nilai DESC
         LIMIT 5
       ) x
     ), '[]'::JSONB)
