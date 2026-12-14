@@ -1,0 +1,371 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useAuth } from '@/lib/hooks';
+import { getAccessToken } from '@/lib/auth';
+import { LoadingSpinner } from '@/app/components/UIComponents';
+
+// ---- Bentuk data dari /api/ai/chat (berasal langsung dari database, bukan ketikan AI) ----
+type Rekomendasi = {
+  no: number;
+  nomor_barang: string | null;
+  nama_barang: string;
+  frekuensi: number;
+  bulan_aktif: number;
+  terakhir_dibeli: string | null;
+  rata_qty: number | null;
+  satuan: string | null;
+  harga_jual: number | null;
+  satuan_harga: string | null;
+  stok: number | null;
+  estimasi_potensi: number | null;
+  alasan: string;
+};
+
+type Analisis = {
+  outlet?: { nio_dasar?: string; nama?: string; me?: string | null; cluster?: string | null; kelompok?: string | null; panel?: string[] };
+  periode?: { histori_mulai?: string; histori_akhir?: string; bulan_berjalan?: string; bulan_data_tersedia?: number; hari_ini?: string };
+  data_terakhir?: { faktur_zahir_terakhir?: string | null; stok_diperbarui?: string | null };
+  ringkasan?: {
+    barang_pernah_dibeli?: number;
+    sudah_dipesan_bulan_ini?: number;
+    kandidat_stok_tersedia?: number;
+    stok_kosong?: number;
+    tidak_ada_di_katalog?: number;
+    ditampilkan?: number;
+  };
+  rekomendasi?: Rekomendasi[];
+};
+
+type OutletPilihan = { nio: string; nio_dasar: string; nama: string; me: string | null; cluster: string | null };
+
+type ChatItem = {
+  role: 'user' | 'assistant';
+  content: string;
+  analisis?: Analisis | null;
+  pilihan_outlet?: OutletPilihan[] | null;
+  isError?: boolean;
+};
+
+const CONTOH_PERTANYAAN = [
+  'Barang apa yang biasa dibeli outlet ... tapi belum order bulan ini?',
+  'Cari outlet dengan nama ...',
+];
+
+const rupiah = (n: number | null | undefined) =>
+  n == null ? '-' : 'Rp ' + Math.round(n).toLocaleString('id-ID');
+const angka = (n: number | null | undefined) =>
+  n == null ? '-' : Number(n).toLocaleString('id-ID', { maximumFractionDigits: 1 });
+const tanggal = (s: string | null | undefined) => {
+  if (!s) return '-';
+  const d = new Date(s.length <= 10 ? s + 'T00:00:00' : s);
+  if (isNaN(d.getTime())) return s;
+  return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
+};
+const hariSejak = (s: string | null | undefined) => {
+  if (!s) return null;
+  const d = new Date(s.length <= 10 ? s + 'T00:00:00+07:00' : s);
+  if (isNaN(d.getTime())) return null;
+  return Math.floor((Date.now() - d.getTime()) / 86400000);
+};
+
+function AnalisisCard({ a }: { a: Analisis }) {
+  const rows = a.rekomendasi ?? [];
+  const r = a.ringkasan ?? {};
+  const umurZahir = hariSejak(a.data_terakhir?.faktur_zahir_terakhir);
+
+  return (
+    <div className="mt-3 rounded-lg border border-gray-700 bg-gray-950 overflow-hidden">
+      <div className="p-3 border-b border-gray-800">
+        <p className="font-semibold text-white">
+          {a.outlet?.nama ?? '-'} <span className="text-gray-400 font-normal">· NIO {a.outlet?.nio_dasar ?? '-'}</span>
+        </p>
+        <p className="text-xs text-gray-400 mt-1">
+          ME: {a.outlet?.me ?? '-'} · Cluster: {a.outlet?.cluster ?? '-'}
+          {a.outlet?.panel && a.outlet.panel.length > 1 ? ` · Panel: ${a.outlet.panel.join(', ')}` : ''}
+        </p>
+        <p className="text-xs text-gray-400 mt-1">
+          Histori: {tanggal(a.periode?.histori_mulai)} – {tanggal(a.periode?.histori_akhir)} ({a.periode?.bulan_data_tersedia ?? '-'} bulan data)
+          · Bulan berjalan: {a.periode?.bulan_berjalan ?? '-'}
+        </p>
+        <p className={`text-xs mt-1 ${umurZahir != null && umurZahir > 7 ? 'text-yellow-400' : 'text-gray-400'}`}>
+          Faktur Zahir terakhir: {tanggal(a.data_terakhir?.faktur_zahir_terakhir)}
+          {umurZahir != null && umurZahir > 7 ? ` (⚠️ ${umurZahir} hari lalu, data mungkin belum terbaru)` : ''}
+          {' · '}Stok diperbarui: {tanggal(a.data_terakhir?.stok_diperbarui)}
+        </p>
+        <div className="flex flex-wrap gap-2 mt-2 text-xs">
+          <span className="px-2 py-1 rounded bg-gray-800">Pernah dibeli: {r.barang_pernah_dibeli ?? 0}</span>
+          <span className="px-2 py-1 rounded bg-gray-800">Sudah dipesan bulan ini: {r.sudah_dipesan_bulan_ini ?? 0}</span>
+          <span className="px-2 py-1 rounded bg-green-900/60">Peluang (stok ada): {r.kandidat_stok_tersedia ?? 0}</span>
+          <span className="px-2 py-1 rounded bg-gray-800">Stok kosong: {r.stok_kosong ?? 0}</span>
+          {(r.tidak_ada_di_katalog ?? 0) > 0 && (
+            <span className="px-2 py-1 rounded bg-gray-800">Tidak ada di katalog: {r.tidak_ada_di_katalog}</span>
+          )}
+        </div>
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="p-3 text-sm text-gray-400">Tidak ada rekomendasi barang untuk outlet ini.</p>
+      ) : (
+        <>
+          {/* Desktop: tabel */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-900 text-gray-300">
+                <tr>
+                  <th className="p-2 text-left">No</th>
+                  <th className="p-2 text-left">Nama Barang</th>
+                  <th className="p-2 text-right">Frekuensi</th>
+                  <th className="p-2 text-left">Terakhir Dibeli</th>
+                  <th className="p-2 text-right">Rata-rata Qty</th>
+                  <th className="p-2 text-right">Harga Jual</th>
+                  <th className="p-2 text-right">Stok</th>
+                  <th className="p-2 text-right">Estimasi Potensi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.no} className="border-t border-gray-800 align-top">
+                    <td className="p-2 text-gray-400">{row.no}</td>
+                    <td className="p-2">
+                      <p className="text-white">{row.nama_barang}</p>
+                      <p className="text-xs text-gray-500 mt-0.5">{row.alasan}</p>
+                    </td>
+                    <td className="p-2 text-right">{row.frekuensi}x</td>
+                    <td className="p-2 whitespace-nowrap">{tanggal(row.terakhir_dibeli)}</td>
+                    <td className="p-2 text-right whitespace-nowrap">{angka(row.rata_qty)} {row.satuan ?? ''}</td>
+                    <td className="p-2 text-right whitespace-nowrap">
+                      {rupiah(row.harga_jual)}{row.satuan_harga ? ` /${row.satuan_harga}` : ''}
+                    </td>
+                    <td className="p-2 text-right">{angka(row.stok)}</td>
+                    <td className="p-2 text-right whitespace-nowrap text-green-400">{rupiah(row.estimasi_potensi)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* HP: kartu */}
+          <div className="md:hidden divide-y divide-gray-800">
+            {rows.map((row) => (
+              <div key={row.no} className="p-3 text-sm">
+                <p className="text-white font-medium">{row.no}. {row.nama_barang}</p>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-2 text-xs text-gray-300">
+                  <span>Frekuensi: {row.frekuensi}x</span>
+                  <span>Terakhir: {tanggal(row.terakhir_dibeli)}</span>
+                  <span>Rata qty: {angka(row.rata_qty)} {row.satuan ?? ''}</span>
+                  <span>Stok: {angka(row.stok)}</span>
+                  <span>Harga: {rupiah(row.harga_jual)}</span>
+                  <span className="text-green-400">Potensi: {rupiah(row.estimasi_potensi)}</span>
+                </div>
+                <p className="text-xs text-gray-500 mt-2">{row.alasan}</p>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      <p className="px-3 py-2 text-[11px] text-gray-500 border-t border-gray-800">
+        Angka di atas diambil langsung dari database (histori Zahir, pesanan CRM, dan stok), bukan ditulis oleh AI.
+        Estimasi potensi = rata-rata nilai pembelian per faktur.
+      </p>
+    </div>
+  );
+}
+
+export default function AiAssistantPage() {
+  const router = useRouter();
+  const { user, userProfile, loading } = useAuth();
+  const [chat, setChat] = useState<ChatItem[]>([]);
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [kuota, setKuota] = useState<{ terpakai_hari_ini: number; batas_harian: number } | null>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chat, sending]);
+
+  if (loading) return <LoadingSpinner />;
+
+  const role = userProfile?.role;
+  if (!user || (role !== 'marketing' && role !== 'super_admin')) {
+    return (
+      <div className="min-h-screen bg-black text-white flex items-center justify-center p-4">
+        <div className="text-center">
+          <h1 className="text-4xl font-bold mb-4 text-red-500">🔒 Access Denied</h1>
+          <p className="text-gray-400 mb-8">Anda tidak memiliki akses ke halaman ini</p>
+          <button
+            onClick={() => router.push('/dashboard')}
+            className="bg-blue-600 hover:bg-blue-700 px-6 py-2 rounded text-white transition"
+          >
+            Kembali ke Dashboard
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const kirim = async (text: string) => {
+    const pesan = text.trim();
+    if (!pesan || sending) return;
+
+    const riwayat: ChatItem[] = [...chat, { role: 'user', content: pesan }];
+    setChat(riwayat);
+    setInput('');
+    setSending(true);
+
+    try {
+      const token = await getAccessToken();
+      if (!token) throw new Error('Sesi login habis. Silakan login ulang.');
+
+      // Kirim hanya teks percakapan (tanpa pesan error) ke server
+      const messages = riwayat
+        .filter((m) => !m.isError)
+        .map((m) => ({ role: m.role, content: m.content }));
+
+      const res = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ messages }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || `Terjadi kesalahan (${res.status}).`);
+
+      if (data.kuota) setKuota(data.kuota);
+      setChat((c) => [
+        ...c,
+        {
+          role: 'assistant',
+          content: data.reply || '(AI tidak memberikan jawaban teks)',
+          analisis: data.analisis ?? null,
+          pilihan_outlet: data.pilihan_outlet ?? null,
+        },
+      ]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Terjadi kesalahan.';
+      // Pesan user yang gagal dibuang dari riwayat agar percakapan tetap valid
+      setChat((c) => [...c.slice(0, -1), { role: 'user', content: pesan, isError: true }, { role: 'assistant', content: '⚠️ ' + msg, isError: true }]);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-black text-white flex flex-col">
+      <header className="sticky top-0 z-10 bg-gray-950 border-b border-gray-800 px-4 py-3 flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="text-lg font-bold">🤖 AI Assistant</h1>
+          <p className="text-xs text-gray-400 truncate">Sales Intelligence · peluang barang per outlet</p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {kuota && (
+            <span className="text-xs text-gray-400">
+              {kuota.terpakai_hari_ini}/{kuota.batas_harian} hari ini
+            </span>
+          )}
+          {chat.length > 0 && (
+            <button
+              onClick={() => setChat([])}
+              disabled={sending}
+              className="text-xs px-3 py-1.5 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-50"
+            >
+              Baru
+            </button>
+          )}
+          <button
+            onClick={() => router.push(role === 'super_admin' ? '/admin-super' : '/marketing')}
+            className="text-xs px-3 py-1.5 rounded bg-gray-800 hover:bg-gray-700"
+          >
+            ← Kembali
+          </button>
+        </div>
+      </header>
+
+      <main className="flex-1 w-full max-w-5xl mx-auto px-3 py-4 space-y-4">
+        {chat.length === 0 && (
+          <div className="text-center text-gray-400 mt-8 space-y-4">
+            <p className="text-sm">
+              Tanyakan barang yang biasa dibeli sebuah outlet tetapi belum dipesan bulan ini dan stoknya tersedia.
+              Sebutkan nama outlet atau NIO.
+            </p>
+            <div className="flex flex-col gap-2 max-w-md mx-auto">
+              {CONTOH_PERTANYAAN.map((q) => (
+                <button
+                  key={q}
+                  onClick={() => setInput(q)}
+                  className="text-left text-sm px-3 py-2 rounded bg-gray-900 border border-gray-800 hover:border-blue-600"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-gray-500">
+              AI hanya membaca data. AI tidak bisa membuat, mengubah, atau menghapus order.
+            </p>
+          </div>
+        )}
+
+        {chat.map((m, i) => (
+          <div key={i} className={m.role === 'user' ? 'flex justify-end' : ''}>
+            <div
+              className={
+                m.role === 'user'
+                  ? `max-w-[85%] rounded-lg px-3 py-2 text-sm ${m.isError ? 'bg-gray-800 text-gray-400' : 'bg-blue-700'}`
+                  : `w-full rounded-lg px-3 py-2 text-sm ${m.isError ? 'bg-red-950 text-red-300' : 'bg-gray-900'}`
+              }
+            >
+              <p className="whitespace-pre-wrap break-words">{m.content}</p>
+
+              {m.pilihan_outlet && m.pilihan_outlet.length > 0 && (
+                <div className="mt-3 flex flex-col gap-2">
+                  <p className="text-xs text-gray-400">Pilih outlet:</p>
+                  {m.pilihan_outlet.map((o) => (
+                    <button
+                      key={o.nio}
+                      disabled={sending}
+                      onClick={() => kirim(`Analisis outlet NIO ${o.nio_dasar} (${o.nama})`)}
+                      className="text-left text-sm px-3 py-2 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-50"
+                    >
+                      {o.nama} <span className="text-gray-400">· NIO {o.nio} · {o.me ?? '-'}{o.cluster ? ` · ${o.cluster}` : ''}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {m.analisis && <AnalisisCard a={m.analisis} />}
+            </div>
+          </div>
+        ))}
+
+        {sending && <p className="text-sm text-gray-400 animate-pulse">AI sedang menganalisis data…</p>}
+        <div ref={bottomRef} />
+      </main>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          kirim(input);
+        }}
+        className="sticky bottom-0 bg-gray-950 border-t border-gray-800 p-3"
+      >
+        <div className="max-w-5xl mx-auto flex gap-2">
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            maxLength={2000}
+            placeholder="Contoh: peluang barang untuk outlet Evita"
+            className="flex-1 min-w-0 rounded bg-gray-900 border border-gray-700 px-3 py-2 text-sm focus:outline-none focus:border-blue-600"
+          />
+          <button
+            type="submit"
+            disabled={sending || !input.trim()}
+            className="px-4 py-2 rounded bg-blue-600 hover:bg-blue-700 text-sm font-medium disabled:opacity-50"
+          >
+            Kirim
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

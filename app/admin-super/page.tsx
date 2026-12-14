@@ -2474,6 +2474,7 @@ export default function AdminSuperDashboard() {
               { label: 'Admin Logistik (Masuk)', desc: 'Packing & verifikasi barang', icon: '📦', path: '/admin-logistik-in' },
               { label: 'Admin Ekspedisi', desc: 'Rencanakan & update pengiriman', icon: '🚚', path: '/admin-logistik-out' },
               { label: 'Petugas Ekspedisi', desc: 'Lihat riwayat pengiriman', icon: '📋', path: '/petugas-ekspedisi' },
+              { label: 'AI Assistant', desc: 'Peluang barang per outlet (AI)', icon: '🤖', path: '/ai-assistant' },
             ].map((page) => (
               <div key={page.path} className="bg-gray-900 border border-gray-800 rounded-xl p-5 flex flex-col gap-3 hover:border-purple-600 transition-colors">
                 <div className="text-3xl">{page.icon}</div>

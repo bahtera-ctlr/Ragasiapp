@@ -879,6 +879,12 @@ Terima kasih!
             + Sales Order Baru
           </button>
           <button
+            onClick={() => router.push('/ai-assistant')}
+            className="py-2 px-3 sm:px-4 rounded-lg font-medium text-sm bg-purple-600 hover:bg-purple-700 text-white transition-colors text-center"
+          >
+            🤖 AI Assistant
+          </button>
+          <button
             onClick={() => router.push(userProfile?.role === 'super_admin' ? '/admin-super' : '/dashboard')}
             className={`py-2 px-3 sm:px-4 rounded-lg font-medium text-sm text-white transition-colors text-center ${userProfile?.role === 'super_admin' ? 'bg-yellow-700 hover:bg-yellow-600' : 'bg-gray-700 hover:bg-gray-600'}`}
           >
