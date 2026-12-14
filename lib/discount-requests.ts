@@ -61,6 +61,7 @@ export interface InvoiceHistory {
   no_outlet?: number;
   outlet_id?: string;
   outlet_name?: string;  // Added: outlet name from join
+  nomor_barang?: string; // Kolom NB dari Zahir = products.nomor_barang
   nama_barang: string;
   tgl: string;
   qty?: string;

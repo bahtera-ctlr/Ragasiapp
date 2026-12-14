@@ -20,6 +20,7 @@ import { getAllDiscountRequests, approveDiscountRequest, rejectDiscountRequest, 
 import { getAllInvoicesForAdmin, deleteInvoice, deleteAllInvoices, deleteDeliveryData, deleteOrder, deleteAllOrders } from '@/lib/orders';
 import { getSalesReport, replaceSalesReport, deleteAllSalesReport } from '@/lib/sales-report';
 import { getOutlets } from '@/lib/export';
+import { buildInvoiceHistoryRecord } from '@/lib/invoice-history-parse';
 import DaftarHargaTable from '@/app/components/DaftarHargaTable';
 
 type SalesReportRow = {
@@ -1110,15 +1111,20 @@ export default function AdminSuperDashboard() {
         return result;
       };
 
-      const parseDate = (dateStr: string | undefined): string => {
-        if (!dateStr) return new Date().toISOString().split('T')[0];
-        // YYYY-MM-DD
-        const iso = dateStr.match(/(\d{4})-(\d{2})-(\d{2})/);
-        if (iso) return iso[0];
-        // DD/MM/YYYY or DD-MM-YYYY
-        const dmy = dateStr.match(/(\d{2})[\/\-](\d{2})[\/\-](\d{4})/);
-        if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
-        return new Date().toISOString().split('T')[0];
+      // Statistik pembacaan baris (ditampilkan setelah upload selesai)
+      let tglFromBlnCount = 0;
+      let rejectedCount = 0;
+      const rejectedSamples: string[] = [];
+      const addRow = (get: (field: string) => string | undefined, lineNo: number) => {
+        const result = buildInvoiceHistoryRecord(get);
+        if (!result.ok) {
+          rejectedCount++;
+          if (rejectedSamples.length < 5) rejectedSamples.push(`Baris ${lineNo}: ${result.reason}`);
+          return false;
+        }
+        if (result.tglFromBln) tglFromBlnCount++;
+        records.push(result.record);
+        return true;
       };
 
       const records: Partial<InvoiceHistory>[] = [];
@@ -1169,6 +1175,7 @@ export default function AdminSuperDashboard() {
               'salesman': 'salesman',
               'no outlet': 'no_outlet', 'no_outlet': 'no_outlet', 'nooutlet': 'no_outlet', 'nio': 'no_outlet',
               'outlet_name': 'outlet_name', 'nama outlet': 'outlet_name', 'nama_outlet': 'outlet_name',
+              'nb': 'nomor_barang', 'nomor barang': 'nomor_barang', 'nomor_barang': 'nomor_barang', 'kode barang': 'nomor_barang',
               'nama barang': 'nama_barang', 'nama_barang': 'nama_barang', 'namabarang': 'nama_barang', 'nama produk': 'nama_barang', 'produk': 'nama_barang', 'item': 'nama_barang',
               'tgl': 'tgl', 'tanggal': 'tgl', 'date': 'tgl', 'tgl faktur': 'tgl',
               'qty': 'qty', 'quantity': 'qty', 'jumlah': 'qty',
@@ -1210,58 +1217,17 @@ export default function AdminSuperDashboard() {
             continue;
           }
 
-          const getValueByColumn = (colName: string): any => {
+          const getValueByColumn = (colName: string): string | undefined => {
             const idx = headerMap[colName];
             return idx !== undefined && values[idx] ? values[idx].trim() : undefined;
           };
 
-          // Parse Indonesian-format number: "1.275.000" → 1275000, "5,5" → 5.5
-          const parseNum = (raw: string | undefined): number | undefined => {
-            if (!raw) return undefined;
-            // Remove non-numeric except dot, comma, minus
-            const s = raw.trim().replace(/[^\d.,-]/g, '');
-            if (!s) return undefined;
-            // Indonesian: dots = thousand sep, comma = decimal
-            const cleaned = s.replace(/\./g, '').replace(',', '.');
-            const n = parseFloat(cleaned);
-            return isNaN(n) ? undefined : n;
-          };
-
-          const tglValue = getValueByColumn('tgl');
-          const noOutletRaw = getValueByColumn('no_outlet');
-          let noOutletParsed: number | undefined = undefined;
-          if (noOutletRaw) {
-            const parsed = parseInt(noOutletRaw);
-            if (!isNaN(parsed)) noOutletParsed = parsed;
-          }
-
-          const record: Partial<InvoiceHistory> = {
-            gudang: getValueByColumn('gudang'),
-            no_faktur: parseNum(getValueByColumn('no_faktur')) ? Math.round(parseNum(getValueByColumn('no_faktur'))!) : undefined,
-            salesman: getValueByColumn('salesman'),
-            no_outlet: noOutletParsed,
-            outlet_name: getValueByColumn('outlet_name'),
-            nama_barang: getValueByColumn('nama_barang') || '',
-            tgl: parseDate(tglValue),
-            qty: getValueByColumn('qty'),
-            sat: getValueByColumn('sat'),
-            disc: parseNum(getValueByColumn('disc')),
-            dpp: parseNum(getValueByColumn('dpp')),
-            penjualan: parseNum(getValueByColumn('penjualan')),
-            bln: (() => { const raw = getValueByColumn('bln'); if (!raw) return undefined; const n = parseInt(raw.trim().replace(/[.,\s]/g, '')); return isNaN(n) || n <= 0 ? undefined : n; })(),
-            principle: getValueByColumn('principle'),
-            komposisi: getValueByColumn('komposisi'),
-            me: getValueByColumn('me'),
-            lh_lb: getValueByColumn('lh_lb'),
-            created_at: new Date().toISOString()
-          };
-
-          records.push(record);
           linesParsed++;
+          addRow(getValueByColumn, linesParsed);
 
-          // Log first 2 records to verify parsing
-          if (linesParsed <= 2) {
-            console.log(`Row ${linesParsed} - no_outlet raw: "${noOutletRaw}", parsed: ${noOutletParsed}, nama_barang: "${record.nama_barang}"`);
+          // Log 2 baris pertama untuk memastikan pembacaan benar
+          if (linesParsed <= 3 && records.length > 0) {
+            console.log(`Row ${linesParsed - 1}:`, records[records.length - 1]);
           }
 
           // Log progress every 10,000 rows
@@ -1291,36 +1257,8 @@ export default function AdminSuperDashboard() {
             const idx = headerMap[col];
             return idx !== undefined && values[idx] ? values[idx].trim() : undefined;
           };
-          const parseNumBuf = (raw: string | undefined): number | undefined => {
-            if (!raw) return undefined;
-            const s = raw.trim().replace(/[^\d.,-]/g, '');
-            if (!s) return undefined;
-            const n = parseFloat(s.replace(/\./g, '').replace(',', '.'));
-            return isNaN(n) ? undefined : n;
-          };
-          const tglRaw = getVal('tgl');
-          const noOutletRaw = getVal('no_outlet');
-          const noOutletParsed = noOutletRaw ? (parseInt(noOutletRaw) || undefined) : undefined;
-          records.push({
-            gudang: getVal('gudang'),
-            no_faktur: parseNumBuf(getVal('no_faktur')) ? Math.round(parseNumBuf(getVal('no_faktur'))!) : undefined,
-            salesman: getVal('salesman'),
-            no_outlet: noOutletParsed,
-            outlet_name: getVal('outlet_name'),
-            nama_barang: getVal('nama_barang') || '',
-            tgl: parseDate(tglRaw),
-            qty: getVal('qty'),
-            sat: getVal('sat'),
-            disc: parseNumBuf(getVal('disc')),
-            dpp: parseNumBuf(getVal('dpp')),
-            penjualan: parseNumBuf(getVal('penjualan')),
-            bln: (() => { const raw = getVal('bln'); if (!raw) return undefined; const n = parseInt(raw.trim().replace(/[.,\s]/g, '')); return isNaN(n) || n <= 0 ? undefined : n; })(),
-            principle: getVal('principle'),
-            komposisi: getVal('komposisi'),
-            me: getVal('me'),
-            lh_lb: getVal('lh_lb'),
-            created_at: new Date().toISOString()
-          });
+          linesParsed++;
+          addRow(getVal, linesParsed);
         }
       }
 
@@ -1335,7 +1273,15 @@ export default function AdminSuperDashboard() {
         }
       }
 
-      alert(`✅ Semua ${linesParsed - 1} data berhasil di-upload ke database! (${skippedRows} baris kosong dilewati)`);
+      const dataRows = linesParsed - 1;
+      let summary = `✅ ${dataRows - rejectedCount} dari ${dataRows} baris berhasil di-upload ke database. (${skippedRows} baris kosong dilewati)`;
+      if (tglFromBlnCount > 0) {
+        summary += `\n\n⚠️ ${tglFromBlnCount} baris tanggalnya tidak terbaca, sehingga diisi tanggal 1 dari kolom Bln.`;
+      }
+      if (rejectedCount > 0) {
+        summary += `\n\n❌ ${rejectedCount} baris DITOLAK karena tanggal dan bulan tidak terbaca. Contoh:\n${rejectedSamples.join('\n')}`;
+      }
+      alert(summary);
       setShowUploadModal(false);
       fetchInvoiceHistory(); // Refresh the list
       const input = document.querySelector('input[type="file"]') as HTMLInputElement;
