@@ -340,39 +340,39 @@ export default function RekapBarangKosong() {
   // ---------- Bagian tampilan ----------
 
   const tombolStatus = (r: RbkRow) => (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap">
       {r.status === 'menunggu' && (
         <button disabled={busyId === r.id} onClick={() => ubahStatus(r, 'ditawarkan')}
-          className="text-xs px-2.5 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">
-          📞 Sudah ditawarkan
+          className="text-xs px-2 py-2.5 sm:px-2.5 sm:py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">
+          📞 Ditawarkan
         </button>
       )}
       {isOpen(r) && (
         <>
           <button disabled={busyId === r.id} onClick={() => ubahStatus(r, 'berhasil')}
-            className="text-xs px-2.5 py-1.5 rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50">
-            ✅ Berhasil order
+            className="text-xs px-2 py-2.5 sm:px-2.5 sm:py-1.5 rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50">
+            ✅ Berhasil
           </button>
           <button disabled={busyId === r.id} onClick={() => ubahStatus(r, 'tidak_jadi')}
-            className="text-xs px-2.5 py-1.5 rounded border border-gray-400 bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50">
+            className="text-xs px-2 py-2.5 sm:px-2.5 sm:py-1.5 rounded border border-gray-400 bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50">
             ✖ Tidak jadi
           </button>
         </>
       )}
       {!isOpen(r) && (
         <button disabled={busyId === r.id} onClick={() => ubahStatus(r, 'menunggu')}
-          className="text-xs px-2.5 py-1.5 rounded border border-gray-300 bg-white text-gray-600 hover:bg-gray-100 disabled:opacity-50">
+          className="text-xs px-2 py-2.5 sm:px-2.5 sm:py-1.5 rounded border border-gray-300 bg-white text-gray-600 hover:bg-gray-100 disabled:opacity-50">
           ↩ Buka lagi
         </button>
       )}
       {r.match_status !== 'teridentifikasi' && (
         <button onClick={() => { setKoreksiId(koreksiId === r.id ? null : r.id); setKoreksiCari(r.input_name || ''); }}
-          className="text-xs px-2.5 py-1.5 rounded border border-purple-400 bg-white text-purple-700 hover:bg-purple-50">
+          className="text-xs px-2 py-2.5 sm:px-2.5 sm:py-1.5 rounded border border-purple-400 bg-white text-purple-700 hover:bg-purple-50">
           🔍 Pilih barang
         </button>
       )}
       <button onClick={() => bukaRiwayat(r.id)}
-        className="text-xs px-2.5 py-1.5 rounded border border-gray-300 bg-white text-gray-600 hover:bg-gray-100">
+        className="text-xs px-2 py-2.5 sm:px-2.5 sm:py-1.5 rounded border border-gray-300 bg-white text-gray-600 hover:bg-gray-100">
         🕘 Riwayat
       </button>
     </div>
@@ -455,28 +455,28 @@ export default function RekapBarangKosong() {
 
       {/* Filter */}
       <div className="bg-white border border-gray-300 rounded-lg p-3 space-y-2">
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end">
           <select value={periode} onChange={(e) => pilihPeriode(e.target.value as Periode)}
-            className="border border-gray-300 rounded-lg p-2 text-base sm:text-sm bg-white">
+            className="col-span-2 border border-gray-300 rounded-lg p-2 text-base sm:text-sm bg-white">
             <option value="7">7 hari terakhir</option>
             <option value="14">14 hari terakhir</option>
             <option value="30">30 hari terakhir</option>
             <option value="60">60 hari terakhir</option>
             <option value="custom">Tanggal sendiri</option>
           </select>
-          <label className="flex items-center gap-1 text-xs text-gray-600">
+          <label className="flex flex-col gap-0.5 text-xs text-gray-600 sm:flex-row sm:items-center sm:gap-1">
             Dari
             <input type="date" value={dari} max={sampai || undefined}
               onChange={(e) => { setDari(e.target.value); setPeriode('custom'); }}
-              className="border border-gray-300 rounded-lg p-2 text-base sm:text-sm bg-white text-gray-900" />
+              className="w-full border border-gray-300 rounded-lg p-2 text-base sm:text-sm bg-white text-gray-900" />
           </label>
-          <label className="flex items-center gap-1 text-xs text-gray-600">
+          <label className="flex flex-col gap-0.5 text-xs text-gray-600 sm:flex-row sm:items-center sm:gap-1">
             Sampai
             <input type="date" value={sampai} min={dari || undefined}
               onChange={(e) => { setSampai(e.target.value); setPeriode('custom'); }}
-              className="border border-gray-300 rounded-lg p-2 text-base sm:text-sm bg-white text-gray-900" />
+              className="w-full border border-gray-300 rounded-lg p-2 text-base sm:text-sm bg-white text-gray-900" />
           </label>
-          <select value={fMe} onChange={(e) => setFMe(e.target.value)} className="border border-gray-300 rounded-lg p-2 text-base sm:text-sm bg-white">
+          <select value={fMe} onChange={(e) => setFMe(e.target.value)} className={`${view === 'semua' ? '' : 'col-span-2 '}border border-gray-300 rounded-lg p-2 text-base sm:text-sm bg-white`}>
             <option value="">Semua ME</option>
             {meOptions.map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
@@ -492,7 +492,7 @@ export default function RekapBarangKosong() {
                 <option value="tidak_jadi">Tidak jadi order</option>
                 <option value="ditutup">Ditutup</option>
               </select>
-              <select value={fJenis} onChange={(e) => setFJenis(e.target.value)} className="border border-gray-300 rounded-lg p-2 text-base sm:text-sm bg-white">
+              <select value={fJenis} onChange={(e) => setFJenis(e.target.value)} className="col-span-2 border border-gray-300 rounded-lg p-2 text-base sm:text-sm bg-white">
                 <option value="">Semua jenis</option>
                 <option value="nb">NB (ada di katalog)</option>
                 <option value="nsku">NSKU (barang baru)</option>
@@ -557,11 +557,9 @@ export default function RekapBarangKosong() {
                                 {r.outlet_nio} · {r.me_outlet || '-'} · {r.marketing_name || '-'} · {fmtTgl(r.created_at)}
                               </div>
                             </div>
-                            <div className="text-right shrink-0">
-                              <div className="font-bold text-gray-800 text-sm">{fmtQty(r)}</div>
-                              <span className={`inline-block mt-1 text-[11px] px-2 py-0.5 rounded ${st.cls}`}>{st.label}</span>
-                            </div>
+                            <div className="text-right shrink-0 font-bold text-gray-800 text-sm">{fmtQty(r)}</div>
                           </div>
+                          <span className={`inline-block mt-1.5 text-[11px] px-2 py-0.5 rounded ${st.cls}`}>{st.label}</span>
                           <div className="mt-2">{tombolStatus(r)}</div>
                           {panelBawah(r)}
                         </div>
@@ -600,11 +598,9 @@ export default function RekapBarangKosong() {
                         🏪 {r.outlet_name} ({r.outlet_nio}) · {r.me_outlet || '-'} · {r.marketing_name || '-'} · {fmtWaktu(r.created_at)}
                       </div>
                     </div>
-                    <div className="text-right shrink-0">
-                      <div className="font-bold text-gray-800 text-sm">{fmtQty(r)}</div>
-                      <span className={`inline-block mt-1 text-[11px] px-2 py-0.5 rounded ${st.cls}`}>{st.label}</span>
-                    </div>
+                    <div className="text-right shrink-0 font-bold text-gray-800 text-sm">{fmtQty(r)}</div>
                   </div>
+                  <span className={`inline-block mt-1.5 text-[11px] px-2 py-0.5 rounded ${st.cls}`}>{st.label}</span>
                   <div className="mt-2">{tombolStatus(r)}</div>
                   {panelBawah(r)}
                 </div>
