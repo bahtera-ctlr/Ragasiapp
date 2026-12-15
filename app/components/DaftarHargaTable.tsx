@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Select, { StylesConfig } from 'react-select';
 import { getAllPriceListProducts, type PriceListProduct } from '@/lib/price-list';
 import { CLUSTER_OPTIONS, computeDiscountRate, getClusterTerms, type ClusterCode } from '@/lib/cluster-discount';
@@ -53,6 +53,13 @@ export default function DaftarHargaTable() {
   const [filterKomposisi, setFilterKomposisi] = useState<Option | null>(null);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const listTopRef = useRef<HTMLDivElement>(null);
+
+  const goToPage = (next: number) => {
+    setPage(next);
+    // Di HP daftar panjang: kembali ke atas daftar saat pindah halaman
+    listTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   useEffect(() => {
     (async () => {
@@ -138,18 +145,18 @@ export default function DaftarHargaTable() {
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 mb-4">
         <div>
           <h2 className="text-lg sm:text-2xl font-bold text-white">💵 Daftar Harga</h2>
           <p className="text-gray-400 text-xs sm:text-sm">
             {cluster ? `Skema diskon: ${clusterLabel}` : 'Pilih cluster untuk menampilkan daftar harga'}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="grid grid-cols-2 sm:flex gap-2 w-full sm:w-auto">
           {cluster && (
             <button
               onClick={() => setShowClusterModal(true)}
-              className="bg-gray-700 hover:bg-gray-600 text-white font-medium py-2 px-3 sm:px-4 rounded-lg text-sm transition-colors"
+              className="bg-gray-700 hover:bg-gray-600 text-white font-medium py-2.5 sm:py-2 px-3 sm:px-4 rounded-lg text-sm transition-colors"
             >
               🔄 Ganti Cluster
             </button>
@@ -157,7 +164,7 @@ export default function DaftarHargaTable() {
           <button
             onClick={handleDownloadPDF}
             disabled={!cluster || rows.length === 0}
-            className="bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium py-2 px-3 sm:px-4 rounded-lg text-sm transition-colors"
+            className={`${cluster ? '' : 'col-span-2 '}py-2.5 sm:py-2 bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium px-3 sm:px-4 rounded-lg text-sm transition-colors`}
           >
             📄 Download PDF
           </button>
@@ -170,13 +177,13 @@ export default function DaftarHargaTable() {
 
       {cluster && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 mb-3 sm:mb-4">
             <input
-              type="text"
-              placeholder="Cari nama barang..."
+              type="search"
+              placeholder="🔍 Cari nama barang..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="bg-gray-800 border border-gray-700 rounded px-3 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-blue-600 text-sm h-[38px]"
+              className="col-span-2 sm:col-span-1 bg-gray-800 border border-gray-700 rounded px-3 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-blue-600 text-base sm:text-sm h-[42px] sm:h-[38px]"
             />
             <Select<Option, false>
               instanceId="filter-principle-harga"
@@ -198,10 +205,75 @@ export default function DaftarHargaTable() {
             />
           </div>
 
+          <div ref={listTopRef} className="scroll-mt-20 mb-2 text-gray-400 text-xs md:hidden">
+            {rows.length.toLocaleString('id-ID')} barang · halaman {page} dari {totalPages}
+          </div>
+
           {isLoading ? (
             <div className="text-center text-gray-400 py-12">Memuat data...</div>
           ) : (
-            <div className="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+            <>
+            {/* HP: kartu per barang */}
+            <div className="md:hidden space-y-2">
+              {paginatedRows.map((row) => {
+                const isTP = !!row.program && row.program.toUpperCase() === 'TP';
+                return (
+                  <div key={row.id} className="bg-gray-900 border border-gray-800 rounded-lg p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-semibold text-white leading-snug break-words">{row.nama_barang}</p>
+                      {(isTP || row.barang_fokus) && (
+                        <div className="flex shrink-0 gap-1">
+                          {row.barang_fokus && (
+                            <span className="px-1.5 py-0.5 rounded bg-green-500/20 text-green-400 text-[11px] font-semibold">{row.barang_fokus}</span>
+                          )}
+                          {isTP && (
+                            <span className="px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-400 text-[11px] font-semibold">TP</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    {(row.komposisi || row.principle) && (
+                      <p className="mt-0.5 text-[11px] text-gray-400 break-words">
+                        {[row.komposisi, row.principle].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
+                    <div className="mt-2 flex items-end justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-lg font-bold text-green-400 leading-none whitespace-nowrap">
+                          {formatRupiah(row.nett)}
+                          {row.satuan && <span className="ml-0.5 text-xs font-normal text-gray-400">/{row.satuan}</span>}
+                        </p>
+                        <p className="mt-1 text-xs text-gray-500 whitespace-nowrap">
+                          {row.rate > 0 ? (
+                            <>
+                              <span className="line-through">{formatRupiah(row.harga_jual_ragasi || 0)}</span>
+                              <span className="ml-1.5 text-yellow-400 font-medium">-{row.rate}%</span>
+                            </>
+                          ) : (
+                            <span>HJR {formatRupiah(row.harga_jual_ragasi || 0)}</span>
+                          )}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right text-[11px] text-gray-400 leading-relaxed">
+                        {cluster === 'C1' && row.bobot_poin ? (
+                          <p className="text-yellow-300 font-semibold">⭐ {Number(row.bobot_poin).toLocaleString('id-ID')} poin</p>
+                        ) : null}
+                        <p>
+                          Stok <span className="text-gray-200">{(row.stok ?? 0).toLocaleString('id-ID')}</span>
+                          {row.golongan_barang ? ` · ${row.golongan_barang}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+              {paginatedRows.length === 0 && (
+                <p className="py-8 text-center text-sm text-gray-500">Tidak ada barang yang cocok dengan filter.</p>
+              )}
+            </div>
+
+            {/* Laptop: tabel */}
+            <div className="hidden md:block bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
               <div className="overflow-auto max-h-[70vh]">
                 <table className="w-full whitespace-nowrap">
                   <thead>
@@ -266,11 +338,32 @@ export default function DaftarHargaTable() {
                 </table>
               </div>
             </div>
+            </>
           )}
 
-          <div className="mt-3 text-gray-400 text-xs">
+          <div className="hidden md:block mt-3 text-gray-400 text-xs">
             Ditampilkan: {rows.length.toLocaleString('id-ID')} barang (hanya barang yang stoknya tersedia).
           </div>
+
+          {totalPages > 1 && (
+            <div className="flex justify-between sm:justify-center items-center gap-2 mt-3 sm:mt-4 pb-2 sm:pb-4">
+              <button
+                onClick={() => goToPage(Math.max(page - 1, 1))}
+                disabled={page === 1}
+                className="px-4 py-2.5 sm:px-3 sm:py-2 bg-gray-800 text-gray-200 rounded hover:bg-gray-700 disabled:opacity-50"
+              >
+                ← <span className="hidden sm:inline">Sebelumnya</span>
+              </button>
+              <span className="text-sm text-gray-400">{page} / {totalPages}</span>
+              <button
+                onClick={() => goToPage(Math.min(page + 1, totalPages))}
+                disabled={page === totalPages}
+                className="px-4 py-2.5 sm:px-3 sm:py-2 bg-gray-800 text-gray-200 rounded hover:bg-gray-700 disabled:opacity-50"
+              >
+                <span className="hidden sm:inline">Selanjutnya</span> →
+              </button>
+            </div>
+          )}
 
           {terms && (terms.extra.length > 0 || terms.general.length > 0) && (
             <div className="mt-4 bg-gray-900 border border-gray-800 rounded-lg p-4">
@@ -286,25 +379,6 @@ export default function DaftarHargaTable() {
             </div>
           )}
 
-          {totalPages > 1 && (
-            <div className="flex justify-center items-center gap-2 mt-4 pb-4">
-              <button
-                onClick={() => setPage((p) => Math.max(p - 1, 1))}
-                disabled={page === 1}
-                className="px-3 py-2 bg-gray-800 text-gray-200 rounded hover:bg-gray-700 disabled:opacity-50"
-              >
-                ← Sebelumnya
-              </button>
-              <span className="text-sm text-gray-400">Halaman {page} dari {totalPages}</span>
-              <button
-                onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
-                disabled={page === totalPages}
-                className="px-3 py-2 bg-gray-800 text-gray-200 rounded hover:bg-gray-700 disabled:opacity-50"
-              >
-                Selanjutnya →
-              </button>
-            </div>
-          )}
         </>
       )}
 
