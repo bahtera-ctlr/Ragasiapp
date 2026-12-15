@@ -27,6 +27,7 @@ type Product = {
   isi_box: number | null;
   komposisi: string | null;
   satuan: string | null;
+  nomor_barang: string | null;
 };
 
 type CartItem = {
@@ -39,6 +40,32 @@ type CartItem = {
   isCustom?: boolean;
 };
 
+/** Barang kosong yang akan dicatat ke Rekap Barang Kosong (RBK) saat Post Order. */
+type RbkItem = {
+  /** Nomor urut tetap dalam satu batch — dipakai sebagai kunci anti-duplikat di database. */
+  lineNo: number;
+  product: Product | null;
+  inputName: string;
+  inputLine: string;
+  qty: number;
+  unitType: 'box' | 'strip' | 'satuan';
+  satuanLabel: string;
+  reason: 'stok_kosong' | 'stok_kurang' | 'tidak_dikenali';
+  source: 'bulk' | 'manual';
+  suggestions?: Product[];
+  /** Ditandai ME sebagai barang baru (belum ada di katalog Ragasi) — untuk pengajuan ke logistik */
+  nsku?: boolean;
+};
+
+function newBatchId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  // Cadangan untuk browser lama
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
 export default function SalesPage() {
   const router = useRouter();
   const [outlets, setOutlets] = useState<Outlet[]>([]);
@@ -46,7 +73,10 @@ export default function SalesPage() {
   const [selectedOutlet, setSelectedOutlet] = useState<Outlet | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [shippingRequest, setShippingRequest] = useState<'OTS' | 'REGULER ONGKIR' | 'REGULER FREE ONGKIR' | 'EXPRESS' | 'SAME DAY'>('REGULER ONGKIR');
+  // Ongkir Express diisi manual oleh ME
+  const [ongkirExpress, setOngkirExpress] = useState<string>("");
   const [qty, setQty] = useState(1);
+  const qtyState = qty; // dipakai di handleAddItem (yang punya variabel lokal bernama qty)
   const [cart, setCart] = useState<CartItem[]>([]);
   const [outletSearch, setOutletSearch] = useState("");
 const [productSearch, setProductSearch] = useState("");
@@ -78,7 +108,30 @@ const [resultModal, setResultModal] = useState<{
     invoiceCount?: number;
   };
 } | null>(null);
+// ---- Rekap Barang Kosong (RBK) ----
+const [rbkItems, setRbkItems] = useState<RbkItem[]>([]);
+const [rbkBatchId, setRbkBatchId] = useState<string>(() => newBatchId());
+const rbkSeq = useRef(1);
+const [rbkFixLine, setRbkFixLine] = useState<number | null>(null);
+const [rbkFixSearch, setRbkFixSearch] = useState("");
+const [submitting, setSubmitting] = useState(false);
+// Status muat data barang: tanpa login, data barang tidak bisa dibaca (0 barang)
+const [productsStatus, setProductsStatus] = useState<'loading' | 'ok' | 'empty' | 'error'>('loading');
+const [rbkEditLine, setRbkEditLine] = useState<number | null>(null);
+const [rbkEditQty, setRbkEditQty] = useState<number>(1);
+const [rbkEditUnit, setRbkEditUnit] = useState<RbkItem['unitType']>('satuan');
+// Alias / singkatan nama barang yang dipelajari dari koreksi marketing: nama ternormalisasi → NB
+const [aliasMap, setAliasMap] = useState<Map<string, string>>(new Map());
 
+
+  // FETCH ALIAS BARANG (dari koreksi marketing sebelumnya)
+  useEffect(() => {
+    (async () => {
+      const { data, error } = await supabase.rpc("rbk_alias_list");
+      if (error || !Array.isArray(data)) return;
+      setAliasMap(new Map((data as { alias_norm: string; nomor_barang: string }[]).map((a) => [a.alias_norm, a.nomor_barang])));
+    })();
+  }, []);
 
   // FETCH OUTLETS
   useEffect(() => {
@@ -124,12 +177,13 @@ const [resultModal, setResultModal] = useState<{
     while (!done) {
       const { data, error } = await supabase
         .from("products")
-        .select("id, nama_barang, harga_jual_ragasi, stok, golongan_barang, program, isi_box, komposisi, satuan")
+        .select("id, nama_barang, harga_jual_ragasi, stok, golongan_barang, program, isi_box, komposisi, satuan, nomor_barang")
         .order("nama_barang", { ascending: true })
         .range(from, from + batchSize - 1);
 
       if (error) {
   console.error("Gagal fetch products:", error);
+  setProductsStatus('error');
   return;
 }
 
@@ -145,6 +199,7 @@ const [resultModal, setResultModal] = useState<{
           isi_box: number | null;
           komposisi: string | null;
           satuan: string | null;
+          nomor_barang: string | null;
         };
 
         const mappedData: Product[] = data.map((item: ProductRow) => ({
@@ -157,6 +212,7 @@ const [resultModal, setResultModal] = useState<{
           isi_box: item.isi_box,
           komposisi: item.komposisi,
           satuan: item.satuan,
+          nomor_barang: item.nomor_barang,
         }));
         allProducts = allProducts.concat(mappedData);
         from += batchSize;
@@ -166,6 +222,7 @@ const [resultModal, setResultModal] = useState<{
     }
 
     setProducts(allProducts);
+    setProductsStatus(allProducts.length > 0 ? 'ok' : 'empty');
   }
 
   useEffect(() => {
@@ -400,12 +457,23 @@ function handleBulkAdd() {
     showNotification("Pilih outlet terlebih dahulu", "error");
     return;
   }
+  if (products.length === 0) {
+    // Tanpa data barang, semua baris akan dianggap "tidak dikenali" — jangan diproses
+    showNotification("Data barang belum termuat. Pastikan sudah login, lalu muat ulang halaman.", "error");
+    return;
+  }
 
   const lines = bulkText
     .split("\n")
     .filter((l) => l.trim().length > 0 && !l.toLowerCase().includes("list"));
 
   const notFound: { name: string; qty: number; suggestions: string[] }[] = [];
+  const newRbk: Omit<RbkItem, 'lineNo'>[] = [];
+  // Stok yang sudah terpakai di keranjang + baris sebelumnya pada teks yang sama
+  const usedInBatch = new Map<string, number>();
+  const qtyInCart = (productId: string) =>
+    cart.filter((c) => !c.isCustom && c.product?.id === productId).reduce((sum, c) => sum + c.qty, 0)
+    + (usedInBatch.get(productId) ?? 0);
   const autocorrected: { input: string; matched: string }[] = [];
   let successCount = 0;
 
@@ -423,11 +491,32 @@ function handleBulkAdd() {
     const { name: productName, qty: rawQty, unitType } = parsed;
     const normInput = normStr(productName);
 
-    // Exact / contains match first — pakai cache, tidak panggil normStr ulang
-    let found = products.find((p) => {
+    // Exact / contains match first — pakai cache, tidak panggil normStr ulang.
+    // Utamakan barang yang ada stoknya, lalu yang punya HJR (barang aktif), baru arsip.
+    // Nama yang setelah dinormalisasi < 3 huruf (mis. "G-TAB BOTOL" → "") diabaikan,
+    // karena string kosong/pendek selalu "cocok" dengan input apa pun.
+    const containsMatches = normInput.length < 3 ? [] : products.filter((p) => {
       const nc = productNormCache.get(p.id) ?? '';
+      if (nc.length < 3) return false;
       return nc.includes(normInput) || normInput.includes(nc);
     });
+    // Urutan: ada stok → punya HJR → bukan barang ED (mendekati kedaluwarsa) → nama paling dekat (terpendek)
+    const rankMatch = (p: Product) => [
+      (p.stock ?? 0) > 0 ? 0 : 1,
+      (p.price ?? 0) > 0 ? 0 : 1,
+      /^ED\d/i.test(p.name) ? 1 : 0,
+      p.name.length,
+    ];
+    // 1) Alias yang pernah dikoreksi marketing (mis. "pct mef" → PARACET BOX MEF)
+    const aliasNb = aliasMap.get(normInput);
+    const aliasProduct = aliasNb ? productsByNb.get(aliasNb) : undefined;
+    if (aliasProduct) autocorrected.push({ input: productName, matched: aliasProduct.name });
+    // 2) Nama mengandung / terkandung
+    let found = aliasProduct ?? containsMatches.slice().sort((a, b) => {
+      const ra = rankMatch(a), rb = rankMatch(b);
+      for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
+      return 0;
+    })[0];
 
     // Fuzzy match if no exact hit
     if (!found) {
@@ -443,20 +532,49 @@ function handleBulkAdd() {
     }
 
     if (found) {
-      const qty = unitType === 'box' ? rawQty * (found.isi_box || 1) : rawQty;
-      orderedItems.push({ isCustom: false, product: found, qty });
-      successCount++;
+      const product = found;
+      const qtyBase = unitType === 'box' ? rawQty * (product.isi_box || 1) : rawQty;
+      const available = Math.max(0, (product.stock ?? 0) - qtyInCart(product.id));
+      const take = Math.min(qtyBase, available);
+      if (take > 0) {
+        orderedItems.push({ isCustom: false, product, qty: take });
+        usedInBatch.set(product.id, (usedInBatch.get(product.id) ?? 0) + take);
+        successCount++;
+      }
+      if (take < qtyBase) {
+        // Stok kosong / kurang → masuk RBK (stok yang ada tetap masuk order)
+        newRbk.push(
+          take === 0
+            ? {
+                product, inputName: productName, inputLine: line.trim(), qty: rawQty, unitType,
+                satuanLabel: rbkUnitLabel(unitType, product),
+                reason: (product.stock ?? 0) <= 0 ? 'stok_kosong' : 'stok_kurang', source: 'bulk',
+              }
+            : {
+                product, inputName: productName, inputLine: line.trim(), qty: qtyBase - take, unitType: 'satuan',
+                satuanLabel: product.satuan || 'unit', reason: 'stok_kurang', source: 'bulk',
+              }
+        );
+      }
     } else {
-      // Suggestions for not-found items (score 45–71)
+      // Saran untuk nama yang tidak dikenali (skor 35–71), utamakan barang yang ada stoknya
       const suggestions = products
-        .map((p) => ({ name: p.name, score: calculateSimilarity(productName, p.name) }))
-        .filter((p) => p.score >= 45 && p.score < 72)
-        .sort((a, b) => b.score - a.score)
+        .map((p) => ({ name: p.name, stock: p.stock ?? 0, score: calculateSimilarity(productName, p.name) }))
+        .filter((p) => p.score >= 35 && p.score < 72)
+        .sort((a, b) => (b.stock > 0 ? 1 : 0) - (a.stock > 0 ? 1 : 0) || b.score - a.score)
         .slice(0, 3)
         .map((p) => p.name);
 
       notFound.push({ name: productName, qty: rawQty, suggestions });
-      orderedItems.push({ isCustom: true, customName: `${productName} (Tidak Tersedia)`, qty: rawQty });
+      // Nama tidak dikenali → dicatat ke RBK sebagai "belum teridentifikasi" (tidak masuk invoice)
+      newRbk.push({
+        product: null, inputName: productName, inputLine: line.trim(), qty: rawQty, unitType,
+        satuanLabel: unitType === 'box' ? 'box' : unitType === 'strip' ? 'strip' : 'unit',
+        reason: 'tidak_dikenali', source: 'bulk',
+        suggestions: products
+          .filter((p) => suggestions.includes(p.name))
+          .slice(0, 3),
+      });
     }
   });
 
@@ -506,7 +624,7 @@ function handleBulkAdd() {
   }
 
   if (notFound.length > 0) {
-    let message = `${notFound.length} item tidak ditemukan (Masuk ke Recap Barang Kosong):\n`;
+    let message = `${notFound.length} item tidak dikenali (masuk daftar Barang Kosong / RBK, perlu dikoreksi):\n`;
     notFound.forEach((item) => {
       message += `\n• "${item.name}"`;
       if (item.suggestions.length > 0) {
@@ -520,7 +638,158 @@ function handleBulkAdd() {
     showNotification(`${successCount} item berhasil ditambahkan ke keranjang`, "success");
   }
 
+  if (newRbk.length > 0) {
+    addRbkItems(newRbk);
+    const kosong = newRbk.filter((r) => r.reason !== 'tidak_dikenali').length;
+    if (kosong > 0 && notFound.length === 0) {
+      showNotification(`${kosong} barang stok kosong/kurang masuk daftar Barang Kosong (RBK)`, "info");
+    }
+  }
+
   setBulkText("");
+}
+
+// ─── Rekap Barang Kosong (RBK) helpers ──────────────────────────────────────
+
+function rbkUnitLabel(unitType: RbkItem['unitType'], product: Product | null): string {
+  if (unitType === 'box') return 'box';
+  return product?.satuan || (unitType === 'strip' ? 'strip' : 'unit');
+}
+
+function addRbkItems(items: Omit<RbkItem, 'lineNo'>[]) {
+  const withLine = items.map((it) => ({ ...it, lineNo: rbkSeq.current++ }));
+  setRbkItems((prev) => [...prev, ...withLine]);
+}
+
+function startEditRbk(item: RbkItem) {
+  setRbkEditLine(item.lineNo);
+  setRbkEditQty(item.qty);
+  setRbkEditUnit(item.unitType);
+  setRbkFixLine(null);
+}
+
+function saveEditRbk(lineNo: number) {
+  if (!Number.isFinite(rbkEditQty) || rbkEditQty <= 0) {
+    showNotification("Jumlah harus lebih dari 0", "error");
+    return;
+  }
+  setRbkItems((prev) =>
+    prev.map((r) =>
+      r.lineNo === lineNo
+        ? { ...r, qty: rbkEditQty, unitType: rbkEditUnit, satuanLabel: rbkUnitLabel(rbkEditUnit, r.product) }
+        : r
+    )
+  );
+  setRbkEditLine(null);
+}
+
+function removeRbkItem(lineNo: number) {
+  setRbkItems((prev) => prev.filter((r) => r.lineNo !== lineNo));
+}
+
+/** Koreksi barang "belum teridentifikasi" → pilih barang yang benar dari data barang. */
+function fixRbkProduct(lineNo: number, product: Product) {
+  const item = rbkItems.find((r) => r.lineNo === lineNo);
+  // Sistem belajar: koreksi dari teks pesanan WA disimpan sebagai alias untuk pesanan berikutnya
+  if (item && item.source === 'bulk' && item.inputName) {
+    const aliasNorm = normStr(item.inputName);
+    if (aliasNorm.length >= 2 && aliasMap.get(aliasNorm) !== product.nomor_barang) {
+      supabase
+        .rpc("rbk_alias_simpan", { p_alias_norm: aliasNorm, p_alias_text: item.inputName, p_product_id: product.id })
+        .then(({ error }) => {
+          if (error) {
+            console.error("Gagal menyimpan alias:", error.message);
+            return;
+          }
+          if (product.nomor_barang) {
+            setAliasMap((prev) => new Map(prev).set(aliasNorm, product.nomor_barang!));
+          }
+          showNotification(`Diingat: "${item.inputName}" = ${product.name}`, "info");
+        });
+    }
+  }
+  setRbkItems((prev) =>
+    prev.map((r) =>
+      r.lineNo === lineNo
+        ? {
+            ...r,
+            product,
+            satuanLabel: rbkUnitLabel(r.unitType, product),
+            reason: (product.stock ?? 0) <= 0 ? 'stok_kosong' : 'stok_kurang',
+            suggestions: undefined,
+            nsku: false,
+          }
+        : r
+    )
+  );
+  setRbkFixLine(null);
+  setRbkFixSearch("");
+  // Barang hasil koreksi ternyata ada stoknya → langsung masuk keranjang (sisa yang tidak cukup tetap di RBK)
+  if (item && (product.stock ?? 0) > 0) {
+    moveRbkToCart({ ...item, product });
+  }
+}
+
+/** Tambah ke keranjang dengan menggabung barang yang sama (diskon dihitung ulang). */
+function addProductToCart(product: Product, addQty: number) {
+  if (!selectedOutlet || addQty <= 0) return;
+  setCart((prev) => {
+    const idx = prev.findIndex((c) => !c.isCustom && c.product?.id === product.id);
+    if (idx !== -1) {
+      const newQty = prev[idx].qty + addQty;
+      const discount = getDiscount(selectedOutlet.cluster, product, newQty);
+      const subtotal = newQty * (product.price - (product.price * discount) / 100);
+      return prev.map((c, i) => (i === idx ? { ...c, qty: newQty, discount, subtotal } : c));
+    }
+    const discount = getDiscount(selectedOutlet.cluster, product, addQty);
+    const subtotal = addQty * (product.price - (product.price * discount) / 100);
+    return [...prev, { product, qty: addQty, discount, subtotal }];
+  });
+}
+
+/** Barang RBK yang ternyata ada stoknya (setelah dikoreksi) → pindahkan ke keranjang. */
+function moveRbkToCart(item: RbkItem) {
+  const product = item.product;
+  if (!product) return;
+  const qtyBase = item.unitType === 'box' ? item.qty * (product.isi_box || 1) : item.qty;
+  const inCart = cart.filter((c) => !c.isCustom && c.product?.id === product.id).reduce((s, c) => s + c.qty, 0);
+  const available = Math.max(0, (product.stock ?? 0) - inCart);
+  const take = Math.min(qtyBase, available);
+  if (take <= 0) {
+    showNotification("Stok barang ini tidak cukup untuk dipindah ke keranjang", "error");
+    return;
+  }
+  addProductToCart(product, take);
+  if (take < qtyBase) {
+    setRbkItems((prev) =>
+      prev.map((r) =>
+        r.lineNo === item.lineNo
+          ? { ...r, qty: qtyBase - take, unitType: 'satuan', satuanLabel: product.satuan || 'unit', reason: 'stok_kurang' }
+          : r
+      )
+    );
+    showNotification(`${take} masuk keranjang, sisa ${qtyBase - take} tetap di RBK`, "info");
+  } else {
+    removeRbkItem(item.lineNo);
+    showNotification(`${product.name} dipindah ke keranjang`, "success");
+  }
+}
+
+/** Dari pencarian produk: barang stok 0 dicatat ke RBK (bukan ditolak begitu saja). */
+function catatRbkManual(product: Product) {
+  if (!selectedOutlet) {
+    showNotification("Pilih outlet terlebih dahulu", "error");
+    return;
+  }
+  const q = qty > 0 ? qty : 1;
+  addRbkItems([{
+    product, inputName: product.name, inputLine: '', qty: q, unitType: 'satuan',
+    satuanLabel: product.satuan || 'unit', reason: 'stok_kosong', source: 'manual',
+  }]);
+  showNotification(`${product.name} dicatat ke daftar Barang Kosong (RBK)`, "info");
+  setShowProductDropdown(false);
+  setProductSearch("");
+  setQty(1);
 }
 
 const MAX_FAKTUR_ITEMS = 22;
@@ -529,6 +798,28 @@ function handleAddItem() {
   if (!selectedProduct || !selectedOutlet) return;
 
   // Tidak ada batas — jika melebihi MAX_FAKTUR_ITEMS akan dipecah otomatis saat submit
+
+  // Stok kurang → yang tersedia masuk keranjang, sisanya ke RBK
+  const qtyInput = qtyState;
+  const inCartQty = cart
+    .filter((c) => !c.isCustom && c.product?.id === selectedProduct.id)
+    .reduce((s, c) => s + c.qty, 0);
+  const availableQty = Math.max(0, (selectedProduct.stock ?? 0) - inCartQty);
+  const qty = Math.min(qtyInput, availableQty);
+  if (qtyInput > availableQty) {
+    addRbkItems([{
+      product: selectedProduct, inputName: selectedProduct.name, inputLine: '',
+      qty: qtyInput - availableQty, unitType: 'satuan', satuanLabel: selectedProduct.satuan || 'unit',
+      reason: availableQty <= 0 && (selectedProduct.stock ?? 0) <= 0 ? 'stok_kosong' : 'stok_kurang', source: 'manual',
+    }]);
+    if (qty <= 0) {
+      showNotification(`Stok ${selectedProduct.name} tidak cukup — dicatat ke daftar Barang Kosong (RBK)`, "info");
+      setQty(1);
+      setSelectedProduct(null);
+      setProductSearch("");
+      return;
+    }
+  }
 
   setCart((prev) => {
     const existing = prev.find(
@@ -583,7 +874,12 @@ function handleAddItem() {
     ];
   });
 
-  showNotification(`${selectedProduct.name} berhasil ditambahkan ke keranjang`, "success");
+  showNotification(
+    qty < qtyInput
+      ? `${qty} ${selectedProduct.name} masuk keranjang, sisa ${qtyInput - qty} ke daftar Barang Kosong (RBK)`
+      : `${selectedProduct.name} berhasil ditambahkan ke keranjang`,
+    qty < qtyInput ? "info" : "success"
+  );
   setQty(1);
   setSelectedProduct(null);
   setProductSearch("");
@@ -677,21 +973,112 @@ function handleAddItem() {
   }
 
   // SUBMIT ORDER
+  function resetAfterSubmit() {
+    setCart([]);
+    setSelectedOutlet(null);
+    setOutletSearch("");
+    setProductSearch("");
+    setSelectedProduct(null);
+    setShippingRequest('REGULER ONGKIR');
+    setOngkirExpress("");
+    setQty(1);
+    setRbkItems([]);
+    setRbkBatchId(newBatchId());
+    rbkSeq.current = 1;
+    setRbkFixLine(null);
+    setRbkFixSearch("");
+  }
+
+  /** Catat barang kosong ke RBK. Aman diulang: kunci batch + nomor baris. */
+  async function catatRbk(outletId: string, orderId: string | null): Promise<{ count: number; error: string | null }> {
+    if (rbkItems.length === 0) return { count: 0, error: null };
+    const { data, error } = await supabase.rpc("rbk_catat", {
+      p_batch_id: rbkBatchId,
+      p_outlet_id: outletId,
+      p_order_id: orderId,
+      p_items: rbkItems.map((r) => ({
+        line_no: r.lineNo,
+        product_id: r.product?.id ?? null,
+        input_name: r.inputName,
+        input_line: r.inputLine,
+        qty_input: r.qty,
+        unit_type: r.unitType,
+        satuan_input: r.satuanLabel,
+        source: r.source === 'bulk' ? 'sales_order_wa' : 'sales_order_manual',
+        jenis: !r.product && r.nsku ? 'nsku' : undefined,
+      })),
+    });
+    if (error) return { count: 0, error: error.message };
+    const res = (data ?? {}) as { dicatat?: number; sudah_ada?: number };
+    return { count: (res.dicatat ?? 0) + (res.sudah_ada ?? 0), error: null };
+  }
+
   async function handleSubmitOrder() {
-  if (!selectedOutlet || cart.length === 0) {
+  if (submitting) return;
+  if (!selectedOutlet || (cart.length === 0 && rbkItems.length === 0)) {
     setResultModal({
       type: "error",
       title: "Data Tidak Lengkap",
-      message: "Pilih outlet dan tambahkan minimal 1 item ke keranjang"
+      message: "Pilih outlet dan tambahkan minimal 1 item ke keranjang atau ke daftar barang kosong"
     });
     return;
   }
 
+  if (cart.length > 0 && shippingRequest === 'EXPRESS' && ongkir <= 0) {
+    showNotification("Isi ongkir Express terlebih dahulu", "error");
+    return;
+  }
+
+  const belumDikenali = rbkItems.filter((r) => !r.product && !r.nsku);
+  if (belumDikenali.length > 0) {
+    const daftar = belumDikenali.slice(0, 5).map((r) => `• ${r.inputName}`).join("\n");
+    const lanjut = window.confirm(
+      `Ada ${belumDikenali.length} barang BELUM TERIDENTIFIKASI:\n${daftar}\n\n` +
+      `Barang ini mungkin sebenarnya ada (salah tulis/singkatan). Tekan BATAL untuk mengoreksi dulu ` +
+      `dengan "🔍 Pilih barang", atau OK untuk tetap mencatatnya ke RBK.`
+    );
+    if (!lanjut) return;
+  }
+
+  setSubmitting(true);
+  try {
+  // ---- Hanya barang kosong (tidak ada order) ----
+  if (cart.length === 0) {
+    const rbk = await catatRbk(selectedOutlet.id, null);
+    if (rbk.error) {
+      setResultModal({
+        type: "error",
+        title: "Gagal Mencatat RBK",
+        message: `${rbk.error}. Daftar barang kosong masih tersimpan di layar — tekan simpan lagi.`,
+      });
+      return;
+    }
+    setResultModal({
+      type: "success",
+      title: "Barang Kosong Tercatat",
+      message: `📋 ${rbk.count} barang kosong dari ${selectedOutlet.name} dicatat ke Rekap Barang Kosong.`,
+    });
+    setTimeout(resetAfterSubmit, 100);
+    return;
+  }
+
   // Pecah cart menjadi chunks maks MAX_FAKTUR_ITEMS
+  // Ongkir dibebankan sekali, sebagai baris "Ongkos Kirim" di invoice pertama
   const chunks: CartItem[][] = [];
-  for (let i = 0; i < cart.length; i += MAX_FAKTUR_ITEMS) {
+  const firstSize = ongkir > 0 ? MAX_FAKTUR_ITEMS - 1 : MAX_FAKTUR_ITEMS;
+  chunks.push(cart.slice(0, firstSize));
+  for (let i = firstSize; i < cart.length; i += MAX_FAKTUR_ITEMS) {
     chunks.push(cart.slice(i, i + MAX_FAKTUR_ITEMS));
   }
+  const ongkirLine = {
+    product_id: null,
+    product_name: `Ongkos Kirim (${shippingRequest})`,
+    quantity: 1,
+    price: ongkir,
+    discount: 0,
+    is_custom: true,
+    subtotal: ongkir,
+  };
 
   const toPayload = (items: CartItem[]) => items.map((item) => ({
     product_id: item.product?.id || null,
@@ -703,14 +1090,18 @@ function handleAddItem() {
     subtotal: item.subtotal,
   }));
 
+  let firstOrderId: string | null = null;
+
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
-    const chunkTotal = chunk.reduce((acc, item) => acc + item.subtotal, 0);
+    const withOngkir = i === 0 && ongkir > 0;
+    const chunkTotal = chunk.reduce((acc, item) => acc + item.subtotal, 0) + (withOngkir ? ongkir : 0);
+    const payload = withOngkir ? [...toPayload(chunk), ongkirLine] : toPayload(chunk);
 
-    const { error } = await supabase.rpc("create_sales_order_v2", {
+    const { data, error } = await supabase.rpc("create_sales_order_v2", {
       p_outlet_id: selectedOutlet.id,
       p_total: chunkTotal,
-      p_items: toPayload(chunk),
+      p_items: payload,
       p_shipping_request: shippingRequest,
     });
 
@@ -730,24 +1121,43 @@ function handleAddItem() {
       });
       return;
     }
+
+    if (!firstOrderId) {
+      const row = (Array.isArray(data) ? data[0] : data) as { order_id?: string } | null;
+      firstOrderId = row?.order_id ?? null;
+    }
   }
+
+  // Order sudah aman tersimpan → baru catat barang kosong ke RBK.
+  // Jika RBK gagal, order TIDAK dibatalkan; daftar barang kosong dibiarkan agar bisa disimpan ulang.
+  const rbk = await catatRbk(selectedOutlet.id, firstOrderId);
 
   // Store data sebelum clear
   const orderData = {
     outlet: selectedOutlet,
     items: cart,
-    total: total,
+    total: total + ongkir,
     invoiceCount: chunks.length,
   };
+
+  const messages: string[] = [];
+  if (chunks.length > 1) {
+    messages.push(`${cart.length} item dipecah otomatis menjadi ${chunks.length} invoice untuk ${selectedOutlet.name}.`);
+  }
+  if (rbkItems.length > 0) {
+    messages.push(
+      rbk.error
+        ? `⚠️ ${rbkItems.length} barang kosong GAGAL dicatat ke RBK (${rbk.error}). Daftar barang kosong masih ada di layar — tekan "Simpan ke RBK" lagi.`
+        : `📋 ${rbk.count} barang kosong dicatat ke Rekap Barang Kosong.`
+    );
+  }
 
   setResultModal({
     type: "success",
     title: chunks.length > 1
       ? `Order Berhasil! (${chunks.length} Invoice)`
       : "Order Berhasil!",
-    message: chunks.length > 1
-      ? `${cart.length} item dipecah otomatis menjadi ${chunks.length} invoice untuk ${selectedOutlet.name}.`
-      : undefined,
+    message: messages.length > 0 ? messages.join("\n") : undefined,
     orderData: orderData,
   });
 
@@ -765,13 +1175,16 @@ function handleAddItem() {
 
   // Clear state setelah disimpan di modal
   setTimeout(() => {
-    setCart([]);
-    setSelectedOutlet(null);
-    setProductSearch("");
-    setSelectedProduct(null);
-    setShippingRequest('REGULER ONGKIR');
-    setQty(1);
+    if (rbk.error) {
+      // Order sudah masuk: kosongkan keranjang saja, outlet & daftar RBK tetap untuk disimpan ulang
+      setCart([]);
+    } else {
+      resetAfterSubmit();
+    }
   }, 100);
+  } finally {
+    setSubmitting(false);
+  }
 }
 
   // TOTAL
@@ -783,6 +1196,15 @@ function handleAddItem() {
       return acc + priceAfterDiscount * item.qty;
     }, 0);
   }, [cart]);
+
+  // Ongkos kirim: Reguler Ongkir Rp 5.000, Express diisi manual, lainnya gratis
+  const ONGKIR_REGULER = 5000;
+  const ongkir =
+    shippingRequest === 'REGULER ONGKIR'
+      ? ONGKIR_REGULER
+      : shippingRequest === 'EXPRESS'
+      ? Math.max(0, Math.round(Number(ongkirExpress.replace(/\D/g, '')) || 0))
+      : 0;
 
 const filteredOutlets = useMemo(() => {
   if (!outletSearch) return [];
@@ -796,6 +1218,17 @@ const filteredProducts = useMemo(() => {
   const matched = products.filter(p => p.name?.toLowerCase().includes(keyword));
   return matched.slice(0, 80); // batas render dropdown
 }, [products, productSearch]);
+
+// Barang per NB (untuk alias). Jika NB sama muncul 2x, utamakan yang ada stoknya.
+const productsByNb = useMemo(() => {
+  const m = new Map<string, Product>();
+  for (const p of products) {
+    if (!p.nomor_barang) continue;
+    const prev = m.get(p.nomor_barang);
+    if (!prev || ((prev.stock ?? 0) <= 0 && (p.stock ?? 0) > 0)) m.set(p.nomor_barang, p);
+  }
+  return m;
+}, [products]);
 
 // Cache normStr per produk — HARUS di bawah deklarasi normStr & UNIT_RE
 const productNormCache = useMemo(
@@ -817,6 +1250,15 @@ const productNormCache = useMemo(
             "bg-blue-500"
           }`}>
             {notification.message}
+          </div>
+        )}
+
+        {/* PERINGATAN: data barang tidak termuat */}
+        {(productsStatus === 'empty' || productsStatus === 'error') && (
+          <div className="bg-red-50 border-2 border-red-400 text-red-700 rounded-lg p-4 text-sm">
+            <strong>⚠️ Data barang tidak termuat (0 barang).</strong> Biasanya karena belum login di alamat ini.
+            Silakan login dulu, lalu muat ulang halaman. Selama data barang kosong, Proses Bulk dinonaktifkan
+            agar pesanan tidak salah masuk ke Barang Kosong.
           </div>
         )}
 
@@ -898,6 +1340,22 @@ const productNormCache = useMemo(
             <option value="EXPRESS">EXPRESS</option>
             <option value="SAME DAY">Same Day</option>
           </select>
+          {shippingRequest === 'REGULER ONGKIR' && (
+            <p className="text-sm text-gray-600 mt-1">Ongkir Rp {ONGKIR_REGULER.toLocaleString('id-ID')} ditambahkan ke invoice.</p>
+          )}
+          {shippingRequest === 'EXPRESS' && (
+            <div className="mt-2">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Ongkir Express (Rp) *</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder="contoh: 25000"
+                value={ongkirExpress ? Number(ongkirExpress.replace(/\D/g, '') || 0).toLocaleString('id-ID') : ''}
+                onChange={(e) => setOngkirExpress(e.target.value.replace(/\D/g, ''))}
+                className="w-full sm:w-60 border-2 border-orange-300 rounded-lg p-2 text-base"
+              />
+            </div>
+          )}
         </div>
 
         {/* PRODUCT SELECT */}
@@ -954,6 +1412,19 @@ const productNormCache = useMemo(
         {p.komposisi}
       </div>
     )}
+
+    {p.stock === 0 && (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          catatRbkManual(p);
+        }}
+        className="mt-2 text-xs font-semibold px-3 py-1.5 rounded bg-orange-500 text-white hover:bg-orange-600 opacity-100"
+      >
+        📋 Catat ke RBK ({qty > 0 ? qty : 1} {p.satuan || 'unit'})
+      </button>
+    )}
   </div>
 ))}
 
@@ -1001,9 +1472,10 @@ const productNormCache = useMemo(
           />
           <button
             onClick={handleBulkAdd}
-            className="bg-purple-600 text-white px-4 py-2 rounded-lg mt-3"
+            disabled={productsStatus !== 'ok'}
+            className="bg-purple-600 text-white px-4 py-2 rounded-lg mt-3 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            Proses Bulk
+            {productsStatus === 'loading' ? 'Memuat data barang...' : 'Proses Bulk'}
           </button>
         </div>
 
@@ -1386,17 +1858,225 @@ const productNormCache = useMemo(
   </div>
 )}
 
+{/* REKAP BARANG KOSONG (RBK) */}
+{rbkItems.length > 0 && (
+  <div className="border-2 border-orange-300 bg-orange-50 rounded-lg p-3 sm:p-4">
+    <h3 className="font-bold text-orange-800">📋 Barang Kosong → dicatat ke RBK ({rbkItems.length})</h3>
+    <p className="text-xs text-orange-700 mt-1 mb-3">
+      Barang di bawah <strong>tidak masuk order/invoice</strong>. Saat disimpan, semuanya dicatat ke Rekap Barang Kosong
+      agar bisa ditawarkan lagi ketika stok tersedia.
+    </p>
+    <div className="space-y-2">
+      {rbkItems.map((item) => {
+        const isNsku = !item.product && !!item.nsku;
+        const unidentified = !item.product && !item.nsku;
+        const hasStockNow = !!item.product && (item.product.stock ?? 0) > 0;
+        const fixing = rbkFixLine === item.lineNo;
+        const fixOptions = fixing && rbkFixSearch.trim().length >= 2
+          ? products.filter((p) => p.name.toLowerCase().includes(rbkFixSearch.trim().toLowerCase())).slice(0, 20)
+          : [];
+        return (
+          <div key={item.lineNo} className="bg-white border border-orange-200 rounded-lg p-3">
+            <div className="flex justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-semibold text-gray-800 break-words">
+                  {item.product ? item.product.name : `"${item.inputName}"`}
+                </div>
+                <div className="text-xs text-gray-500 mt-0.5 flex flex-wrap gap-x-2">
+                  {item.product ? (
+                    <>
+                      <span>NB {item.product.nomor_barang || '-'} · </span>
+                      <span>Stok {item.product.stock ?? 0} · </span>
+                    </>
+                  ) : null}
+                  {item.inputLine && item.product && item.inputName.toLowerCase() !== item.product.name.toLowerCase() && (
+                    <span className="italic">dari pesanan: &quot;{item.inputLine}&quot;</span>
+                  )}
+                </div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="font-bold text-orange-700">{item.qty} <span className="text-xs font-normal">{item.satuanLabel}</span></div>
+                <span className={`inline-block mt-1 text-[11px] px-2 py-0.5 rounded ${
+                  isNsku ? 'bg-purple-100 text-purple-700' : unidentified ? 'bg-red-100 text-red-700' : item.reason === 'stok_kurang' ? 'bg-yellow-100 text-yellow-800' : 'bg-gray-200 text-gray-700'
+                }`}>
+                  {isNsku ? '🆕 NSKU (barang baru)' : unidentified ? 'Belum teridentifikasi' : item.reason === 'stok_kurang' ? 'Sisa (stok kurang)' : 'Stok kosong'}
+                </span>
+              </div>
+            </div>
+
+            {unidentified && item.suggestions && item.suggestions.length > 0 && !fixing && (
+              <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
+                <span className="text-gray-500">Mungkin maksudnya:</span>
+                {item.suggestions.map((sp) => (
+                  <button
+                    key={sp.id}
+                    type="button"
+                    onClick={() => fixRbkProduct(item.lineNo, sp)}
+                    className="px-2 py-1 rounded bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100"
+                  >
+                    {sp.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {fixing && (
+              <div className="mt-2">
+                <input
+                  type="text"
+                  autoFocus
+                  value={rbkFixSearch}
+                  onChange={(e) => setRbkFixSearch(e.target.value)}
+                  placeholder="Ketik nama barang yang benar..."
+                  className="w-full border rounded-lg p-2 text-base sm:text-sm"
+                />
+                {fixOptions.length > 0 && (
+                  <div className="mt-1 max-h-48 overflow-y-auto border rounded-lg bg-white">
+                    {fixOptions.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => fixRbkProduct(item.lineNo, p)}
+                        className="block w-full text-left px-3 py-2 text-sm border-b hover:bg-blue-50"
+                      >
+                        {p.name}
+                        <span className="text-xs text-gray-500"> · NB {p.nomor_barang || '-'} · Stok {p.stock}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {rbkEditLine === item.lineNo && (
+              <div className="mt-2 flex flex-wrap items-end gap-2 bg-gray-50 border rounded-lg p-2">
+                <label className="text-xs text-gray-600">
+                  Jumlah
+                  <input
+                    type="number"
+                    min={1}
+                    value={rbkEditQty}
+                    onChange={(e) => setRbkEditQty(Number(e.target.value))}
+                    className="block w-24 border rounded p-2 text-base sm:text-sm"
+                  />
+                </label>
+                <label className="text-xs text-gray-600">
+                  Satuan
+                  <select
+                    value={rbkEditUnit}
+                    onChange={(e) => setRbkEditUnit(e.target.value as RbkItem['unitType'])}
+                    className="block border rounded p-2 text-base sm:text-sm bg-white"
+                  >
+                    <option value="box">Box</option>
+                    <option value="strip">Strip</option>
+                    <option value="satuan">{item.product?.satuan || 'Satuan'}</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => saveEditRbk(item.lineNo)}
+                  className="text-xs px-3 py-2 rounded bg-green-600 text-white hover:bg-green-700"
+                >
+                  Simpan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRbkEditLine(null)}
+                  className="text-xs px-3 py-2 rounded bg-gray-200 text-gray-700"
+                >
+                  Batal
+                </button>
+              </div>
+            )}
+
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => (rbkEditLine === item.lineNo ? setRbkEditLine(null) : startEditRbk(item))}
+                className="text-xs px-3 py-1.5 rounded border border-gray-400 bg-white text-gray-800 hover:bg-gray-100"
+              >
+                ✏️ Edit jumlah
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRbkEditLine(null);
+                  setRbkFixLine(fixing ? null : item.lineNo);
+                  setRbkFixSearch(fixing ? "" : item.inputName);
+                }}
+                className="text-xs px-3 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700"
+              >
+                {fixing ? 'Batal' : !item.product ? '🔍 Pilih barang' : '🔄 Ganti barang'}
+              </button>
+              {!item.product && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRbkItems((prev) =>
+                      prev.map((r) => (r.lineNo === item.lineNo ? { ...r, nsku: !r.nsku } : r))
+                    )
+                  }
+                  className={`text-xs px-3 py-1.5 rounded border ${
+                    isNsku
+                      ? 'border-purple-400 bg-white text-purple-700 hover:bg-purple-50'
+                      : 'border-purple-600 bg-purple-600 text-white hover:bg-purple-700'
+                  }`}
+                >
+                  {isNsku ? 'Batal NSKU' : '🆕 Barang baru (NSKU)'}
+                </button>
+              )}
+              {hasStockNow && (
+                <button
+                  type="button"
+                  onClick={() => moveRbkToCart(item)}
+                  className="text-xs px-3 py-1.5 rounded bg-green-600 text-white hover:bg-green-700"
+                >
+                  🛒 Pindah ke keranjang
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => removeRbkItem(item.lineNo)}
+                className="text-xs px-3 py-1.5 rounded bg-gray-200 text-gray-700 hover:bg-gray-300"
+              >
+                Hapus
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  </div>
+)}
+
 {/* TOTAL */}
 <div className="text-xl font-bold space-y-4">
-  <div>
-    Total: Rp {total.toLocaleString()}
-  </div>
+  {ongkir > 0 && cart.length > 0 ? (
+    <div className="space-y-1">
+      <div className="text-base font-normal text-gray-700">Barang: Rp {total.toLocaleString()}</div>
+      <div className="text-base font-normal text-gray-700">Ongkir ({shippingRequest}): Rp {ongkir.toLocaleString()}</div>
+      <div>Total: Rp {(total + ongkir).toLocaleString()}</div>
+    </div>
+  ) : (
+    <div>
+      Total: Rp {total.toLocaleString()}
+    </div>
+  )}
   <div className="flex gap-3">
     <button
       onClick={handleSubmitOrder}
-      className="flex-1 bg-green-600 text-white px-6 py-3 rounded-lg hover:bg-green-700"
+      disabled={submitting}
+      className={`flex-1 text-white px-6 py-3 rounded-lg disabled:opacity-60 ${
+        cart.length === 0 && rbkItems.length > 0 ? 'bg-orange-500 hover:bg-orange-600' : 'bg-green-600 hover:bg-green-700'
+      }`}
     >
-      Post Order
+      {submitting
+        ? 'Menyimpan...'
+        : cart.length === 0 && rbkItems.length > 0
+        ? `Simpan ${rbkItems.length} ke RBK`
+        : rbkItems.length > 0
+        ? `Post Order + ${rbkItems.length} RBK`
+        : 'Post Order'}
     </button>
     <button
       onClick={() => router.push('/marketing')}
@@ -1441,9 +2121,13 @@ const productNormCache = useMemo(
       <div className="mb-6">
         <div className="text-green-600 text-5xl mb-4 text-center">✓</div>
         <h2 className="text-2xl font-bold text-green-600 text-center">{resultModal.title}</h2>
+        {resultModal.message && (
+          <p className="mt-3 text-center text-gray-700 whitespace-pre-line">{resultModal.message}</p>
+        )}
       </div>
 
       {/* Invoice Content */}
+      {resultModal.orderData && (
       <div className="bg-gray-50 p-6 rounded-lg mb-6">
         {/* Outlet Info */}
         <div className="mb-6 pb-4 border-b-2 border-gray-300">
@@ -1544,6 +2228,7 @@ const productNormCache = useMemo(
           </div>
         </div>
       </div>
+      )}
 
       <div className="flex gap-3 mt-6">
         <button
