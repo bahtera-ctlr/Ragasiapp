@@ -42,6 +42,34 @@ type Analisis = {
   harga_cluster_info?: { cluster: string | null; cluster_dikenal: boolean };
 };
 
+type PetaOutletRow = {
+  no: number;
+  nio_dasar: string;
+  nama: string;
+  me: string | null;
+  cluster: string | null;
+  total_nilai: number;
+  frekuensi: number;
+  terakhir_dibeli: string | null;
+  merek_teratas: string | null;
+  nilai_barang_ini: number;
+};
+
+type PetaOutlet = {
+  mode?: 'komposisi' | 'barang';
+  barang?: { nomor_barang?: string; nama_barang?: string; komposisi?: string | null; stok?: number | null; harga_jual?: number | null; satuan?: string | null };
+  periode?: { mulai?: string; akhir?: string; faktur_zahir_terakhir?: string | null };
+  variasi_komposisi?: string[] | null;
+  ringkasan?: {
+    jumlah_outlet_pembeli?: number;
+    total_nilai_semua_outlet?: number;
+    ditampilkan?: number;
+    total_nilai_ditampilkan?: number;
+    belum_pernah_beli_barang_ini?: number | null;
+  };
+  outlet?: PetaOutletRow[];
+};
+
 type OutletPilihan = { nio: string; nio_dasar: string; nama: string; me: string | null; cluster: string | null };
 
 type ChatItem = {
@@ -49,12 +77,15 @@ type ChatItem = {
   content: string;
   analisis?: Analisis | null;
   pilihan_outlet?: OutletPilihan[] | null;
+  peta_outlet?: PetaOutlet | null;
   isError?: boolean;
 };
 
 const CONTOH_PERTANYAAN = [
   'Barang apa yang biasa dibeli outlet ... tapi belum order bulan ini?',
   'Cari outlet dengan nama ...',
+  'Aku ingin menawarkan PYRIDOL TAB, outlet mana yang pemakaian paracetamol tab-nya paling banyak?',
+  'Aku mau jual MEFINAL, siapa saja outlet yang order MEFINAL?',
 ];
 
 const rupiah = (n: number | null | undefined) =>
@@ -263,6 +294,150 @@ function AnalisisCard({ a }: { a: Analisis }) {
   );
 }
 
+/** Kartu "25 outlet teratas" untuk perencanaan penawaran barang. */
+function PetaOutletCard({ p }: { p: PetaOutlet }) {
+  const rows = p.outlet ?? [];
+  const r = p.ringkasan ?? {};
+  const b = p.barang ?? {};
+  const modeKomposisi = p.mode === 'komposisi';
+  const umurZahir = hariSejak(p.periode?.faktur_zahir_terakhir);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'ok' | 'gagal'>('idle');
+
+  const judul = modeKomposisi
+    ? `Outlet dengan pemakaian ${b.komposisi ?? '-'} terbanyak`
+    : `Outlet pembeli ${b.nama_barang ?? '-'} terbanyak`;
+
+  const handleCopy = async () => {
+    const teks =
+      `${judul} (${tanggal(p.periode?.mulai)} – ${tanggal(p.periode?.akhir)})\n` +
+      rows
+        .map((o) => `${o.no}. ${o.nama} (NIO ${o.nio_dasar}, ${o.me ?? '-'}) - ${rupiah(o.total_nilai)}`)
+        .join('\n');
+    const ok = await salinTeks(teks);
+    setCopyStatus(ok ? 'ok' : 'gagal');
+    setTimeout(() => setCopyStatus('idle'), 2500);
+  };
+
+  return (
+    <div className="mt-3 rounded-lg border border-gray-700 bg-gray-950 overflow-hidden">
+      <div className="p-3 border-b border-gray-800">
+        <p className="font-semibold text-white">🎯 {judul}</p>
+        <p className="text-xs text-gray-400 mt-1">
+          Barang ditawarkan: {b.nama_barang ?? '-'} · NB {b.nomor_barang ?? '-'} · Stok {angka(b.stok)}
+          {b.stok != null && b.stok <= 0 ? <span className="text-yellow-400"> (kosong)</span> : null}
+        </p>
+        {modeKomposisi && p.variasi_komposisi && p.variasi_komposisi.length > 0 && (
+          <p className="text-xs text-gray-400 mt-1">Komposisi dihitung: {p.variasi_komposisi.join(', ')}</p>
+        )}
+        <p className={`text-[11px] md:text-xs mt-1 ${umurZahir != null && umurZahir > 7 ? 'text-yellow-400' : 'text-gray-400'}`}>
+          Periode: {tanggal(p.periode?.mulai)} – {tanggal(p.periode?.akhir)} · Faktur Zahir terakhir: {tanggal(p.periode?.faktur_zahir_terakhir)}
+          {umurZahir != null && umurZahir > 7 ? ` (⚠️ ${umurZahir} hari lalu)` : ''}
+        </p>
+        <div className="flex flex-wrap gap-1.5 md:gap-2 mt-2 text-[11px] md:text-xs">
+          <span className="px-2 py-1 rounded bg-green-900/60">
+            Total {r.ditampilkan ?? 0} outlet: {rupiahRingkas(r.total_nilai_ditampilkan)}
+          </span>
+          <span className="px-2 py-1 rounded bg-gray-800">Outlet pembeli: {r.jumlah_outlet_pembeli ?? 0}</span>
+          {modeKomposisi && r.belum_pernah_beli_barang_ini != null && (
+            <span className="px-2 py-1 rounded bg-blue-900/60">
+              Belum pernah beli {b.nama_barang ?? 'barang ini'}: {r.belum_pernah_beli_barang_ini}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {rows.length > 0 && (
+        <div className="p-3 border-b border-gray-800">
+          <button
+            onClick={handleCopy}
+            className={`w-full md:w-auto px-3 py-2 md:py-1.5 rounded text-sm font-medium transition-colors ${
+              copyStatus === 'ok' ? 'bg-green-700' : copyStatus === 'gagal' ? 'bg-red-700' : 'bg-blue-600 hover:bg-blue-700'
+            }`}
+          >
+            {copyStatus === 'ok' ? '✅ Tersalin' : copyStatus === 'gagal' ? 'Gagal menyalin' : `📋 Copy ${rows.length} outlet`}
+          </button>
+        </div>
+      )}
+
+      {rows.length === 0 ? (
+        <p className="p-3 text-sm text-gray-400">Belum ada outlet yang membeli dalam periode ini.</p>
+      ) : (
+        <>
+          {/* Desktop: tabel */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-900 text-gray-300">
+                <tr>
+                  <th className="p-2 text-left">No</th>
+                  <th className="p-2 text-left">Outlet</th>
+                  <th className="p-2 text-left">ME</th>
+                  <th className="p-2 text-right">Total 6 Bln</th>
+                  <th className="p-2 text-right">Frekuensi</th>
+                  <th className="p-2 text-left">Terakhir Beli</th>
+                  {modeKomposisi && <th className="p-2 text-left">Merek Terbanyak</th>}
+                  {modeKomposisi && <th className="p-2 text-center">Pernah Beli Barang Ini</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((o) => (
+                  <tr key={o.nio_dasar} className="border-t border-gray-800 align-top">
+                    <td className="p-2 text-gray-400">{o.no}</td>
+                    <td className="p-2 text-white">
+                      {o.nama} <span className="text-gray-500 text-xs">· {o.nio_dasar}{o.cluster ? ` · ${o.cluster}` : ''}</span>
+                    </td>
+                    <td className="p-2 whitespace-nowrap">{o.me ?? '-'}</td>
+                    <td className="p-2 text-right whitespace-nowrap font-medium text-green-400">{rupiah(o.total_nilai)}</td>
+                    <td className="p-2 text-right">{o.frekuensi}x</td>
+                    <td className="p-2 whitespace-nowrap">{tanggal(o.terakhir_dibeli)}</td>
+                    {modeKomposisi && <td className="p-2 text-gray-300">{o.merek_teratas ?? '-'}</td>}
+                    {modeKomposisi && (
+                      <td className="p-2 text-center whitespace-nowrap">
+                        {o.nilai_barang_ini > 0 ? <span className="text-gray-300">✓ {rupiahRingkas(o.nilai_barang_ini)}</span> : <span className="text-blue-400">Belum</span>}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* HP: kartu */}
+          <div className="md:hidden divide-y divide-gray-800">
+            {rows.map((o) => (
+              <div key={o.nio_dasar} className="flex gap-2 px-3 py-2.5">
+                <span className="w-5 shrink-0 pt-0.5 text-xs text-gray-500">{o.no}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="text-sm font-medium leading-snug text-white break-words">{o.nama}</p>
+                    <p className="text-sm font-semibold text-green-400 whitespace-nowrap">{rupiahRingkas(o.total_nilai)}</p>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-gray-400">
+                    {o.nio_dasar} · {o.me ?? '-'} · {o.frekuensi}x beli · terakhir {tanggalPendek(o.terakhir_dibeli)}
+                  </p>
+                  {modeKomposisi && (
+                    <p className="mt-0.5 text-[11px] text-gray-400 break-words">
+                      {o.nilai_barang_ini > 0 ? (
+                        <span className="text-gray-300">✓ sudah beli barang ini</span>
+                      ) : (
+                        <span className="text-blue-400">Belum pernah beli barang ini</span>
+                      )}
+                      {o.merek_teratas ? ` · biasa: ${o.merek_teratas}` : ''}
+                    </p>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      <p className="px-3 py-2 text-[11px] text-gray-500 border-t border-gray-800">
+        Angka di atas diambil langsung dari histori faktur Zahir, bukan ditulis oleh AI. Urutan berdasarkan total nilai pembelian.
+        {modeKomposisi ? ' Merek dan generik dengan komposisi yang sama digabung.' : ''}
+      </p>
+    </div>
+  );
+}
+
 export default function AiAssistantPage() {
   const router = useRouter();
   const { user, userProfile, loading } = useAuth();
@@ -330,6 +505,7 @@ export default function AiAssistantPage() {
           content: data.reply || '(AI tidak memberikan jawaban teks)',
           analisis: data.analisis ?? null,
           pilihan_outlet: data.pilihan_outlet ?? null,
+          peta_outlet: data.peta_outlet ?? null,
         },
       ]);
     } catch (err) {
@@ -346,7 +522,7 @@ export default function AiAssistantPage() {
       <header className="sticky top-0 z-10 bg-gray-950 border-b border-gray-800 px-4 py-3 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h1 className="text-lg font-bold">🤖 Si Joni</h1>
-          <p className="text-xs text-gray-400 truncate">AI Assistant · peluang barang per outlet</p>
+          <p className="text-xs text-gray-400 truncate">AI Assistant · peluang outlet & rencana penawaran</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {kuota && (
@@ -377,8 +553,8 @@ export default function AiAssistantPage() {
           <div className="text-center text-gray-400 mt-8 space-y-4">
             <p className="text-lg text-white">👋 Halo, saya Si Joni!</p>
             <p className="text-sm">
-              Tanyakan barang yang biasa dibeli sebuah outlet tetapi belum dipesan bulan ini dan stoknya tersedia.
-              Sebutkan nama outlet atau NIO.
+              Tanyakan barang yang biasa dibeli sebuah outlet tetapi belum dipesan bulan ini (sebutkan nama outlet atau NIO),
+              atau outlet mana yang paling banyak membeli suatu barang / komposisi untuk merencanakan penawaran.
             </p>
             <div className="flex flex-col gap-2 max-w-md mx-auto">
               {CONTOH_PERTANYAAN.map((q) => (
@@ -429,6 +605,7 @@ export default function AiAssistantPage() {
               )}
 
               {m.analisis && <AnalisisCard a={m.analisis} />}
+              {m.peta_outlet && <PetaOutletCard p={m.peta_outlet} />}
             </div>
           </div>
         ))}

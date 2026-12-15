@@ -183,8 +183,9 @@ export async function POST(request: Request) {
   // 4. Data untuk ditampilkan langsung dari database (bukan ketikan AI)
   const lastAnalysis = [...toolRuns].reverse().find((t) => t.name === 'analisis_peluang_outlet' && t.ok)?.analysis;
   const lastSearch = [...toolRuns].reverse().find((t) => t.name === 'cari_outlet' && t.ok)?.outlets;
+  const lastPeta = [...toolRuns].reverse().find((t) => t.name === 'outlet_terbanyak_barang' && t.ok)?.peta;
   const pilihanOutlet: OutletCandidate[] | undefined =
-    !lastAnalysis && lastSearch && lastSearch.length > 1 ? lastSearch : undefined;
+    !lastAnalysis && !lastPeta && lastSearch && lastSearch.length > 1 ? lastSearch : undefined;
   const outletNio = (lastAnalysis?.outlet as { nio_dasar?: string } | undefined)?.nio_dasar ?? null;
 
   const cost = estimateCostUsd(AI_MODEL, usage);
@@ -197,6 +198,7 @@ export async function POST(request: Request) {
     reply,
     analisis: lastAnalysis ? await addClusterPrices(lastAnalysis) : null,
     pilihan_outlet: pilihanOutlet ?? null,
+    peta_outlet: lastPeta ?? null,
     kuota: { terpakai_hari_ini: (usedToday ?? 0) + 1, batas_harian: AI_DAILY_LIMIT_PER_USER },
   });
 }
