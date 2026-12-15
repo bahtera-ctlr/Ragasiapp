@@ -23,6 +23,7 @@ import { getOutlets } from '@/lib/export';
 import { buildInvoiceHistoryRecord } from '@/lib/invoice-history-parse';
 import DaftarHargaTable from '@/app/components/DaftarHargaTable';
 import DataBarangManager from '@/app/components/DataBarangManager';
+import RekapBarangKosong from '@/app/components/RekapBarangKosong';
 
 type SalesReportRow = {
   no_outlet: string;
@@ -205,7 +206,7 @@ export default function AdminSuperDashboard() {
   }, []);
 
   // Tab state
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'pengajuan-diskon' | 'historis-pengambilan' | 'report-sales' | 'akses-halaman' | 'kelola-data' | 'daftar-harga' | 'data-barang'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'pengajuan-diskon' | 'historis-pengambilan' | 'report-sales' | 'akses-halaman' | 'kelola-data' | 'daftar-harga' | 'data-barang' | 'barang-kosong'>('dashboard');
 
   // Kelola Data states
   type AdminInvoice = { id: string; outlet_id: string; outlet?: { name?: string; NIO?: string } | null; amount: number; status: string; faktur_status?: string; faktur_number?: string; shipment_status?: string; delivery_status?: string; created_at: string };
@@ -1484,6 +1485,7 @@ export default function AdminSuperDashboard() {
             { key: 'historis-pengambilan',   label: 'Historis',        icon: '🗂️', color: 'blue'   },
             { key: 'daftar-harga',           label: 'Daftar Harga',    icon: '💵', color: 'green'  },
             { key: 'data-barang',            label: 'Data Barang',     icon: '📦', color: 'green'  },
+            { key: 'barang-kosong',          label: 'Barang Kosong',   icon: '📋', color: 'green'  },
             { key: 'report-sales',           label: 'Report Sales',    icon: '📈', color: 'green'  },
             { key: 'akses-halaman',          label: 'Akses Halaman',   icon: '🔗', color: 'purple' },
             { key: 'kelola-data',            label: 'Kelola Data',     icon: '🗑️', color: 'red'    },
@@ -2309,6 +2311,15 @@ export default function AdminSuperDashboard() {
       {activeTab === 'data-barang' && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <DataBarangManager />
+        </div>
+      )}
+
+      {/* REKAP BARANG KOSONG TAB */}
+      {activeTab === 'barang-kosong' && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div className="bg-gray-50 rounded-xl p-3 sm:p-4">
+            <RekapBarangKosong />
+          </div>
         </div>
       )}
 

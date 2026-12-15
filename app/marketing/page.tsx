@@ -16,6 +16,7 @@ import { createDiscountRequest, getDiscountRequests, type DiscountRequest, getIn
 import { getSalesReport } from '@/lib/sales-report';
 import InvoiceAgingTable from '@/app/components/InvoiceAgingTable';
 import DaftarHargaTable from '@/app/components/DaftarHargaTable';
+import RekapBarangKosong from '@/app/components/RekapBarangKosong';
 
 type MarketingInvoice = {
   id: string;
@@ -166,7 +167,7 @@ export default function MarketingDashboard() {
   const { user, userProfile, loading } = useAuth();
   const { hasAccess } = useRoleCheck(['marketing', 'super_admin']);
 
-  const [tab, setTab] = useState<'sales' | 'invoices' | 'pengajuan-diskon' | 'pengajuan-limit' | 'data-outlet' | 'historis-pengambilan' | 'report-sales' | 'cek-faktur' | 'daftar-harga'>('sales');
+  const [tab, setTab] = useState<'sales' | 'invoices' | 'pengajuan-diskon' | 'pengajuan-limit' | 'data-outlet' | 'historis-pengambilan' | 'report-sales' | 'cek-faktur' | 'daftar-harga' | 'barang-kosong'>('sales');
   const [pendingInvoices, setPendingInvoices] = useState<MarketingInvoice[]>([]);
   const [invoices, setInvoices] = useState<MarketingInvoice[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -843,11 +844,12 @@ Terima kasih!
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-8">
-        {/* Tabs — horizontal scroll on mobile */}
-        <div className="flex gap-1.5 sm:gap-2 mb-4 sm:mb-8 overflow-x-auto pb-1 -mx-3 px-3 sm:mx-0 sm:px-0 scrollbar-hide">
+        {/* Tabs — geser ke samping di HP, melipat ke baris berikutnya di layar lebar */}
+        <div className="flex gap-1.5 sm:gap-2 mb-4 sm:mb-8 overflow-x-auto sm:overflow-visible sm:flex-wrap pb-1 -mx-3 px-3 sm:mx-0 sm:px-0 scrollbar-hide">
           {([
             { key: 'sales', label: 'Sales Pending', color: 'blue' },
             { key: 'invoices', label: 'Invoices', color: 'blue' },
+            { key: 'barang-kosong', label: '📋 Barang Kosong', color: 'green' },
             { key: 'pengajuan-diskon', label: '💰 Pengajuan Diskon', color: 'purple' },
             { key: 'pengajuan-limit', label: '📊 Limit', color: 'purple' },
             { key: 'data-outlet', label: '🏪 Outlet', color: 'purple' },
@@ -1736,6 +1738,13 @@ Terima kasih!
         {tab === 'daftar-harga' && (
           <div>
             <DaftarHargaTable />
+          </div>
+        )}
+
+        {/* Rekap Barang Kosong Tab */}
+        {tab === 'barang-kosong' && (
+          <div className="bg-gray-50 rounded-xl p-3 sm:p-4">
+            <RekapBarangKosong />
           </div>
         )}
       </main>
