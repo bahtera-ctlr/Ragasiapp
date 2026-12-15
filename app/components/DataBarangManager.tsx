@@ -63,7 +63,10 @@ export default function DataBarangManager() {
         const dupNote = parseResult.duplicatesRemoved
           ? ` (${parseResult.duplicatesRemoved} baris NB duplikat di file digabung otomatis)`
           : '';
-        setUploadSuccess(`✓ Berhasil upload ${parseResult.data.length} produk!${dupNote}`);
+        const removedNote = uploadResult.removed
+          ? ` ${uploadResult.removed} barang lama yang tidak ada di file dihapus.`
+          : '';
+        setUploadSuccess(`✓ Berhasil upload ${parseResult.data.length} produk!${dupNote}${removedNote}`);
         await fetchProducts();
       }
     } catch (error) {
@@ -114,7 +117,7 @@ export default function DataBarangManager() {
               HJR = Harga Jual Ragasi · STOCK = Stok tersedia<br />
               Sat B = Satuan besar (BOX / BALL / LSN) · ISI = Isi per satuan besar
             </span>
-            <span className="text-xs text-yellow-500 mt-3 block">⚠️ Data lama akan otomatis dihapus saat upload data baru</span>
+            <span className="text-xs text-yellow-500 mt-3 block">⚠️ Upload menggantikan seluruh data barang: barang yang tidak ada di file akan dihapus</span>
           </p>
 
           <label className="inline-block">

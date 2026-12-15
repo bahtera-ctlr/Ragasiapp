@@ -68,76 +68,84 @@ function parseNumber(value: string | number | null | undefined): number | undefi
 }
 
 /**
- * Delete all existing products and insert new ones
+ * Ganti seluruh data barang dengan isi file.
+ *
+ * Cara kerja (aman untuk ribuan barang):
+ * 1. Upsert per batch berdasarkan nomor_barang (NB): barang yang sudah ada
+ *    di-update (id tetap, jadi data terkait tidak ikut terhapus), barang baru
+ *    di-insert.
+ * 2. Setelah semua berhasil, hapus barang yang NB-nya tidak ada di file.
+ *
+ * Dulu: ambil id lalu hapus semua -> Supabase hanya mengembalikan maks 1000
+ * baris per query, jadi sisa barang lama tidak terhapus dan insert gagal
+ * "duplicate key ... products_nomor_barang_key". Kalau gagal di tengah,
+ * tabel juga bisa tertinggal setengah kosong. Cara baru menghindari keduanya.
  */
 export async function uploadStagingProducts(products: StagingProduct[]) {
   try {
-    const { data: existingData, error: fetchError } = await supabase
-      .from('products')
-      .select('id');
-    
-    if (fetchError) {
-      console.error('Fetch error:', fetchError);
-      return { error: `Gagal mengambil data lama: ${fetchError.message}` };
-    }
-
-    // Delete all existing products if any exist
-    if (existingData && existingData.length > 0) {
-      const ids = existingData.map(item => item.id);
-      
-      // Delete in batches (Supabase has limits)
-      for (let i = 0; i < ids.length; i += 100) {
-        const batch = ids.slice(i, i + 100);
-        const { error: deleteError } = await supabase
-          .from('products')
-          .delete()
-          .in('id', batch);
-        
-        if (deleteError) {
-          console.error('Delete error:', deleteError);
-          return { error: `Gagal menghapus data lama: ${deleteError.message}` };
-        }
-      }
-    }
-
     if (products.length === 0) {
-      return { data: [], error: null };
+      return { error: 'File tidak berisi data barang' };
     }
 
     const BATCH_SIZE = 500;
-    let rowsToInsert: StagingProduct[] | Omit<StagingProduct, 'isi_box'>[] = products;
-    const allData: Record<string, unknown>[] = [];
+    let rowsToUpsert: StagingProduct[] | Omit<StagingProduct, 'isi_box'>[] = products;
 
-    for (let i = 0; i < rowsToInsert.length; i += BATCH_SIZE) {
-      const batch = rowsToInsert.slice(i, i + BATCH_SIZE);
-      const { data, error: insertError } = await supabase
+    for (let i = 0; i < rowsToUpsert.length; i += BATCH_SIZE) {
+      const batch = rowsToUpsert.slice(i, i + BATCH_SIZE);
+      const { error: upsertError } = await supabase
         .from('products')
-        .insert(batch)
-        .select();
+        .upsert(batch, { onConflict: 'nomor_barang' });
 
-      if (insertError) {
-        const errMsg = insertError.message || insertError.details || insertError.hint || JSON.stringify(insertError);
-        console.error('Insert error detail:', { message: insertError.message, code: insertError.code, details: insertError.details, hint: insertError.hint });
+      if (upsertError) {
+        const errMsg = upsertError.message || upsertError.details || upsertError.hint || JSON.stringify(upsertError);
+        console.error('Upsert error detail:', { message: upsertError.message, code: upsertError.code, details: upsertError.details, hint: upsertError.hint });
 
         // Jika kolom isi_box belum ada di database, mulai ulang dari batch pertama tanpa isi_box
-        const isColumnMissing = errMsg.includes('isi_box');
-        if (isColumnMissing && i === 0) {
+        if (errMsg.includes('isi_box') && i === 0) {
           console.warn('Kolom isi_box belum ada di database. Upload tanpa isi_box...');
-          rowsToInsert = products.map(({ isi_box: _omit, ...rest }) => rest);
-          i = -BATCH_SIZE; // restart loop from 0 with the stripped rows
+          rowsToUpsert = products.map(({ isi_box: _omit, ...rest }) => rest);
+          i = -BATCH_SIZE;
           continue;
         }
-
         if (/barang_fokus|nomor_terapi|satuan_besar/.test(errMsg)) {
           return { error: 'Kolom BF / NOT / Sat B belum ada di database. Jalankan dulu file database/add-product-bf-not-satb.sql di Supabase SQL Editor, lalu upload ulang.' };
         }
-        return { error: `Gagal mengupload data barang: ${errMsg}` };
+        const done = Math.min(i, products.length);
+        return { error: `Gagal mengupload data barang (${done} dari ${products.length} barang sudah tersimpan, data lama tidak dihapus): ${errMsg}` };
       }
-
-      if (data) allData.push(...data);
     }
 
-    return { data: allData, error: null };
+    // Ambil semua barang di database per halaman (maks 1000 per query)
+    const keepNb = new Set(products.map(p => p.nomor_barang));
+    const toDelete: string[] = [];
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from('products')
+        .select('id, nomor_barang')
+        .order('id', { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (error) {
+        return { error: `Data baru tersimpan, tapi gagal membaca barang lama untuk dihapus: ${error.message}` };
+      }
+      if (!data || data.length === 0) break;
+      for (const row of data) {
+        if (!keepNb.has(row.nomor_barang)) toDelete.push(row.id);
+      }
+      if (data.length < PAGE) break;
+    }
+
+    for (let i = 0; i < toDelete.length; i += 100) {
+      const { error: deleteError } = await supabase
+        .from('products')
+        .delete()
+        .in('id', toDelete.slice(i, i + 100));
+      if (deleteError) {
+        return { error: `Data baru tersimpan, tapi gagal menghapus barang yang tidak ada di file: ${deleteError.message}` };
+      }
+    }
+
+    return { data: products, removed: toDelete.length, error: null };
   } catch (err) {
     console.error('Unexpected error:', err);
     return { error: String(err) };
@@ -306,18 +314,26 @@ export function parseExcelCsv(content: string): { data: StagingProduct[]; error?
  */
 export async function getStagingProducts() {
   try {
-    const { data, error } = await supabase
-      .from('products')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .range(0, 9999); // Fetch up to 10,000 rows (Supabase default is 1000)
+    // Supabase membatasi maks 1000 baris per query -> ambil per halaman
+    const all: Record<string, unknown>[] = [];
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from('products')
+        .select('*')
+        .order('nomor_barang', { ascending: true })
+        .range(from, from + PAGE - 1);
 
-    if (error) {
-      console.error('Error fetching products:', error);
-      return { error: error.message };
+      if (error) {
+        console.error('Error fetching products:', error);
+        return { error: error.message };
+      }
+      if (!data || data.length === 0) break;
+      all.push(...data);
+      if (data.length < PAGE) break;
     }
 
-    return { data: data || [], error: null };
+    return { data: all, error: null };
   } catch (err) {
     console.error('Unexpected error:', err);
     return { error: String(err) };
