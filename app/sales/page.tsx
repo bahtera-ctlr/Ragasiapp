@@ -26,6 +26,7 @@ type Product = {
   pro: string | null;
   isi_box: number | null;
   komposisi: string | null;
+  satuan: string | null;
 };
 
 type CartItem = {
@@ -123,7 +124,7 @@ const [resultModal, setResultModal] = useState<{
     while (!done) {
       const { data, error } = await supabase
         .from("products")
-        .select("id, nama_barang, harga_jual_ragasi, stok, golongan_barang, program, isi_box, komposisi")
+        .select("id, nama_barang, harga_jual_ragasi, stok, golongan_barang, program, isi_box, komposisi, satuan")
         .order("nama_barang", { ascending: true })
         .range(from, from + batchSize - 1);
 
@@ -143,6 +144,7 @@ const [resultModal, setResultModal] = useState<{
           program: string | null;
           isi_box: number | null;
           komposisi: string | null;
+          satuan: string | null;
         };
 
         const mappedData: Product[] = data.map((item: ProductRow) => ({
@@ -154,6 +156,7 @@ const [resultModal, setResultModal] = useState<{
           pro: item.program,
           isi_box: item.isi_box,
           komposisi: item.komposisi,
+          satuan: item.satuan,
         }));
         allProducts = allProducts.concat(mappedData);
         from += batchSize;
@@ -191,7 +194,11 @@ const [resultModal, setResultModal] = useState<{
   product: Product,
   qty: number
 ) {
-  return computeDiscountRate(cluster, product.gol, product.pro, product.price * qty);
+  return computeDiscountRate(cluster, product.gol, product.pro, product.price * qty, {
+    qty,
+    isiBox: product.isi_box,
+    satuan: product.satuan,
+  });
 }
 
 function handleSelectProduct(product: Product) {

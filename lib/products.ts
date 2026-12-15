@@ -230,7 +230,15 @@ export function parseCsvData(csvContent: string): { data: StagingProduct[]; erro
     }
 
     const headers = rows[0].map(h => h.replace(/\s+/g, ' ').trim().toLowerCase());
-    const col = (...names: string[]) => headers.findIndex(h => names.includes(h));
+    // Cari per nama sesuai urutan prioritas (nama pertama paling diutamakan),
+    // supaya kolom lain yang mirip tidak ikut terbaca.
+    const col = (...names: string[]) => {
+      for (const n of names) {
+        const i = headers.indexOf(n);
+        if (i !== -1) return i;
+      }
+      return -1;
+    };
 
     const nbIdx = col('nb', 'nomor barang', 'no barang', 'nomor_barang');
     const golIdx = col('gol', 'golongan', 'golongan barang', 'golongan_barang');
@@ -242,7 +250,7 @@ export function parseCsvData(csvContent: string): { data: StagingProduct[]; erro
     const komposisiIdx = col('komposisi');
     const principleIdx = col('principal', 'principle', 'pabrikan');
     const satKIdx = col('sat k', 'satuan kecil', 'sat', 'satuan', 'satuan harga', 'satuan_harga');
-    const hjrIdx = col('hjr', 'hje', 'harga jual ragasi', 'harga_jual_ragasi');
+    const hjrIdx = col('hjr', 'harga jual ragasi', 'harga_jual_ragasi');
     const stokIdx = col('stock', 'stok', 'qty');
     const satBIdx = col('sat b', 'satuan besar', 'satuan_besar');
     const isiIdx = col('isi', 'isi box', 'isi_box');

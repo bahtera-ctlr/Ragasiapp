@@ -9,8 +9,8 @@ import { generatePriceListPDF } from '@/lib/price-list-pdf';
 type Option = { value: string; label: string };
 
 const ITEMS_PER_PAGE = 50;
-// Nilai representatif untuk diskon "reguler" per golongan — di atas ambang flat-9%,
-// di bawah ambang bonus >350rb (bonus & flat-9% dijelaskan sebagai syarat & ketentuan).
+// Nilai representatif untuk diskon "reguler" per golongan (pembelian minimal 1 box,
+// di bawah ambang bonus Rp 333.000; bonus & stripan dijelaskan sebagai syarat & ketentuan).
 const REGULAR_SUBTOTAL = 100000;
 
 const selectStyles: StylesConfig<Option, false> = {
@@ -59,7 +59,8 @@ export default function DaftarHargaTable() {
       setIsLoading(true);
       const { data, error } = await getAllPriceListProducts();
       if (error) setLoadError(error);
-      else setProducts(data || []);
+      // Hanya barang aktif: punya HJR dan stoknya ada (sisanya hanya arsip data barang)
+      else setProducts((data || []).filter((p) => (p.harga_jual_ragasi ?? 0) > 0 && (p.stok ?? 0) > 0));
       setIsLoading(false);
     })();
   }, []);
@@ -251,7 +252,7 @@ export default function DaftarHargaTable() {
           )}
 
           <div className="mt-3 text-gray-400 text-xs">
-            Ditampilkan: {rows.length.toLocaleString('id-ID')} barang.
+            Ditampilkan: {rows.length.toLocaleString('id-ID')} barang (hanya barang yang stoknya tersedia).
           </div>
 
           {terms && (terms.extra.length > 0 || terms.general.length > 0) && (
