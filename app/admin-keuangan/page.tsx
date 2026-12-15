@@ -3,9 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { logOut } from '@/lib/auth';
-import { getOutlets, exportOutletsToCSV, exportProductsToCSV } from '@/lib/export';
+import { getOutlets, exportOutletsToCSV } from '@/lib/export';
 import { uploadOutletData } from '@/lib/outlets';
-import { uploadStagingProducts, getStagingProducts, parseCsvData } from '@/lib/products';
 import { getInvoices, releaseInvoice, rejectInvoice } from '@/lib/orders';
 import { getEmployees, createEmployee, updateEmployee, deleteEmployee, Employee } from '@/lib/employees';
 import { getReleasedInvoicesReport, calculateGroupedSum, exportInvoicesToCSV, downloadCSV, ReleasedInvoiceReport } from '@/lib/invoice-report';
@@ -43,7 +42,7 @@ export default function AdminKeuanganDashboard() {
   const [outlets, setOutlets] = useState<Record<string, unknown>[]>([]);
   const [invoices, setInvoices] = useState<KeuanganInvoice[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [tab, setTab] = useState<'outlets' | 'outlet-import' | 'invoices' | 'master-data-barang' | 'daftar-karyawan' | 'laporan-penjualan' | 'cek-faktur'>('outlets');
+  const [tab, setTab] = useState<'outlets' | 'outlet-import' | 'invoices' | 'daftar-karyawan' | 'laporan-penjualan' | 'cek-faktur'>('outlets');
   const [isExporting, setIsExporting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [releaseLoading, setReleaseLoading] = useState(false);
@@ -65,13 +64,6 @@ export default function AdminKeuanganDashboard() {
   const [outletUploadError, setOutletUploadError] = useState<string | null>(null);
   const [outletUploadSuccess, setOutletUploadSuccess] = useState<string | null>(null);
   
-  // Master Data Barang states
-  const [stagingProducts, setStagingProducts] = useState<Record<string, unknown>[]>([]);
-  const [uploadError, setUploadError] = useState('');
-  const [uploading, setUploading] = useState(false);
-  const [uploadSuccess, setUploadSuccess] = useState('');
-  const [loadingProducts, setLoadingProducts] = useState(false);
-  
   // Modal state
   const [showDecisionModal, setShowDecisionModal] = useState(false);
   const [modalInvoice, setModalInvoice] = useState<KeuanganInvoice | null>(null);
@@ -85,11 +77,6 @@ export default function AdminKeuanganDashboard() {
   // Invoice filter state
   const [invoiceFilter, setInvoiceFilter] = useState<'pending' | 'released' | 'rejected'>('pending');
   
-  // Product search & pagination
-  const [productSearch, setProductSearch] = useState('');
-  const [productPage, setProductPage] = useState(1);
-  const ITEMS_PER_PAGE = 20;
-
   // Employee states
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [employeePage, setEmployeePage] = useState(1);
@@ -107,21 +94,6 @@ export default function AdminKeuanganDashboard() {
   const [employeeFormLoading, setEmployeeFormLoading] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
-
-  const fetchStagingProducts = useCallback(async () => {
-    try {
-      setLoadingProducts(true);
-      const result = await getStagingProducts();
-      if (result.error) {
-        console.error('Error fetching products:', result.error);
-      } else {
-        setStagingProducts(result.data || []);
-        setProductPage(1); // Reset to page 1 when data is fetched
-      }
-    } finally {
-      setLoadingProducts(false);
-    }
-  }, []);
 
   const fetchEmployees = useCallback(async () => {
     try {
@@ -170,8 +142,6 @@ export default function AdminKeuanganDashboard() {
         } else {
           setOutlets(result.data || []);
         }
-      } else if (tab === 'master-data-barang') {
-        await fetchStagingProducts();
       } else if (tab === 'daftar-karyawan') {
         await fetchEmployees();
       } else if (tab === 'laporan-penjualan') {
@@ -187,7 +157,7 @@ export default function AdminKeuanganDashboard() {
     } finally {
       setIsLoading(false);
     }
-  }, [tab, fetchEmployees, fetchStagingProducts, fetchReleasedInvoicesReport]);
+  }, [tab, fetchEmployees, fetchReleasedInvoicesReport]);
 
   useEffect(() => {
     if (loading || !hasAccess) return;
@@ -203,23 +173,6 @@ export default function AdminKeuanganDashboard() {
       setReportGroupedData(grouped);
     }
   }, [reportGroupBy, tab, releasedInvoices]);
-
-  const filteredProducts = useMemo(() => {
-    if (!productSearch) return stagingProducts;
-    const kw = productSearch.toLowerCase();
-    return stagingProducts.filter(p =>
-      String(p.nomor_barang || '').toLowerCase().includes(kw) ||
-      String(p.nama_barang || '').toLowerCase().includes(kw) ||
-      String(p.golongan_barang || '').toLowerCase().includes(kw)
-    );
-  }, [stagingProducts, productSearch]);
-
-  const totalPages = Math.ceil(filteredProducts.length / ITEMS_PER_PAGE);
-  const startIdx = (productPage - 1) * ITEMS_PER_PAGE;
-  const paginatedProducts = useMemo(
-    () => filteredProducts.slice(startIdx, startIdx + ITEMS_PER_PAGE),
-    [filteredProducts, startIdx]
-  );
 
   const filteredEmployees = useMemo(() => {
     if (!employeeSearch) return employees;
@@ -386,46 +339,6 @@ export default function AdminKeuanganDashboard() {
   const closeDetailModal = () => {
     setShowDetailModal(false);
     setDetailInvoice(null);
-  };
-
-  const handleProductFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    setUploading(true);
-    setUploadError('');
-    setUploadSuccess('');
-
-    try {
-      const text = await file.text();
-      const parseResult = parseCsvData(text);
-      
-      if (parseResult.error) {
-        setUploadError(parseResult.error);
-        return;
-      }
-
-      const uploadResult = await uploadStagingProducts(parseResult.data);
-
-      if (uploadResult.error) {
-        setUploadError(uploadResult.error);
-      } else {
-        const dupNote = parseResult.duplicatesRemoved
-          ? ` (${parseResult.duplicatesRemoved} baris NB duplikat di file digabung otomatis)`
-          : '';
-        setUploadSuccess(`✓ Berhasil upload ${parseResult.data.length} produk!${dupNote}`);
-        setTimeout(() => {
-          fetchStagingProducts();
-        }, 500);
-      }
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      setUploadError(errorMsg);
-      console.error('Upload error:', error);
-    } finally {
-      setUploading(false);
-      event.target.value = '';
-    }
   };
 
   const openEmployeeModal = async (employee?: Employee) => {
@@ -685,21 +598,6 @@ Generated: ${new Date().toLocaleString('id-ID')}
             }`}
           >
             📥 Import Outlet
-          </button>
-          <button
-            onClick={() => {
-              setTab('master-data-barang');
-              setOutletSearchQuery('');
-              setInvoiceSearchQuery('');
-              fetchData();
-            }}
-            className={`py-2 px-4 rounded-lg font-medium transition-colors ${
-              tab === 'master-data-barang'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            📦 Data Barang
           </button>
           <button
             onClick={() => {
@@ -1285,200 +1183,6 @@ Generated: ${new Date().toLocaleString('id-ID')}
                 </div>
               </div>
             )}
-          </div>
-        )}
-
-        {/* Master Data Barang Tab */}
-        {tab === 'master-data-barang' && (
-          <div>
-            <PageHeader
-              title="Master Data Barang"
-              subtitle="Kelola data produk/barang"
-            />
-
-            {/* Import Data Barang Section */}
-            <div className="bg-gray-900 border-2 border-dashed border-gray-700 rounded-lg p-8 mb-6">
-              <div className="text-center">
-                <p className="text-lg font-semibold mb-4">Upload Data Barang</p>
-                <p className="text-sm text-gray-400 mb-6">
-                  Format CSV: NB, GOL, PRO, POIN, Nama Barang, Komposisi, Principle, Sat, HJR, Stok, SAT, ISI<br/>
-                  <span className="text-xs text-gray-500 mt-2 block">
-                    NB = Nomor Barang (wajib unik — jika ada NB yang sama muncul lebih dari satu baris, hanya baris terakhir yang dipakai)<br/>
-                    GOL = Golongan Barang<br/>
-                    PRO = Program<br/>
-                    POIN = Bobot Poin<br/>
-                    HJR = Harga Jual Ragasi (contoh: 50000 atau 50.000)<br/>
-                    SAT = Satuan harga (contoh: PCS, BOX, dll)<br/>
-                    ISI = Isi per box/pack (untuk konversi qty di fitur bulk order)
-                  </span>
-                  <span className="text-xs text-yellow-500 mt-3 block">⚠️ Data lama akan otomatis dihapus saat upload data baru</span>
-                </p>
-                
-                <label className="inline-block">
-                  <input
-                    type="file"
-                    accept=".csv,.txt"
-                    onChange={handleProductFileUpload}
-                    disabled={uploading}
-                    className="hidden"
-                  />
-                  <span className={`inline-block px-6 py-3 rounded font-semibold cursor-pointer transition-colors ${
-                    uploading
-                      ? 'bg-gray-600 text-gray-400 cursor-not-allowed'
-                      : 'bg-blue-600 hover:bg-blue-700 text-white'
-                  }`}>
-                    {uploading ? '⏳ Uploading...' : '📤 Pilih File CSV'}
-                  </span>
-                </label>
-              </div>
-            </div>
-
-            {uploadError && (
-              <div className="bg-red-900 border border-red-700 text-red-200 px-4 py-3 rounded mb-4 text-sm">
-                {uploadError}
-              </div>
-            )}
-
-            {uploadSuccess && (
-              <div className="bg-green-900 border border-green-700 text-green-200 px-4 py-3 rounded mb-4 text-sm">
-                {uploadSuccess}
-              </div>
-            )}
-
-            {/* Export Button */}
-            <button
-              onClick={() => exportProductsToCSV(stagingProducts as Parameters<typeof exportProductsToCSV>[0])}
-              className="w-full bg-green-600 hover:bg-green-700 text-white font-medium py-3 px-4 rounded-lg transition-colors mb-6"
-            >
-              📥 Export ke CSV
-            </button>
-
-            {/* Current Data Barang Info */}
-            <div className="bg-gray-900 rounded-lg border border-gray-800 p-6 mb-6">
-              <h3 className="text-lg font-semibold mb-4">Status Data Barang Saat Ini</h3>
-              <p className="text-gray-400">Total produk: <span className="text-white font-bold">{stagingProducts.length}</span></p>
-              <p className="text-xs text-gray-500 mt-4">
-                ℹ️ Setelah upload CSV, refresh halaman atau klik tab lain untuk melihat data barang terbaru.
-              </p>
-            </div>
-
-            {/* Search Bar */}
-            <div className="flex gap-3 mb-6">
-              <input
-                type="text"
-                placeholder="🔍 Cari berdasarkan NB, Nama Barang, atau Golongan..."
-                value={productSearch}
-                onChange={(e) => {
-                  setProductSearch(e.target.value);
-                  setProductPage(1);
-                }}
-                className="flex-1 px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-500"
-              />
-              {productSearch && (
-                <button
-                  onClick={() => {
-                    setProductSearch('');
-                    setProductPage(1);
-                  }}
-                  className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
-                >
-                  ✕ Clear
-                </button>
-              )}
-            </div>
-
-            {/* Products Table */}
-            <div className="bg-gray-900 rounded-lg border border-gray-800 p-6">
-              <div className="flex justify-between items-center mb-4">
-                <h3 className="text-lg font-semibold">Daftar Data Barang</h3>
-                <div className="text-sm text-gray-400">
-                  {paginatedProducts.length > 0 ? `${startIdx + 1}-${Math.min(startIdx + ITEMS_PER_PAGE, filteredProducts.length)}` : '0'} dari {filteredProducts.length} barang {productSearch ? '(hasil pencarian)' : ''}
-                </div>
-              </div>
-              {loadingProducts ? (
-                <div className="text-center text-gray-400 py-8">Loading products...</div>
-              ) : filteredProducts.length === 0 ? (
-                <div className="text-center text-gray-400 py-8">
-                  {stagingProducts.length === 0 ? 'Belum ada data barang. Silakan upload file CSV di atas.' : 'Tidak ada barang yang sesuai dengan pencarian Anda.'}
-                </div>
-              ) : (
-                <>
-                  <div className="overflow-x-auto mb-6">
-                    <table className="w-full text-sm">
-                      <thead>
-                        <tr className="border-b border-gray-700 bg-gray-800">
-                          <th className="px-4 py-3 text-left text-gray-300">NB</th>
-                          <th className="px-4 py-3 text-left text-gray-300">GOL</th>
-                          <th className="px-4 py-3 text-left text-gray-300">PRO</th>
-                          <th className="px-4 py-3 text-left text-gray-300">POIN</th>
-                          <th className="px-4 py-3 text-left text-gray-300">Nama Barang</th>
-                          <th className="px-4 py-3 text-left text-gray-300">Komposisi</th>
-                          <th className="px-4 py-3 text-left text-gray-300">Principle</th>
-                          <th className="px-4 py-3 text-left text-gray-300">Sat</th>
-                          <th className="px-4 py-3 text-right text-gray-300">HJR</th>
-                          <th className="px-4 py-3 text-center text-gray-300">Stok</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {paginatedProducts.map((product, idx) => (
-                        <tr key={idx} className="border-b border-gray-700 hover:bg-gray-800 transition">
-                          <td className="px-4 py-3 text-white font-semibold">{String(product.nomor_barang || '')}</td>
-                          <td className="px-4 py-3 text-gray-400 text-xs">{String(product.golongan_barang || '-')}</td>
-                          <td className="px-4 py-3 text-gray-400 text-xs">{String(product.program || '-')}</td>
-                          <td className="px-4 py-3 text-gray-400 text-xs">{String(product.bobot_poin || '-')}</td>
-                          <td className="px-4 py-3 text-white">{String(product.nama_barang || '')}</td>
-                          <td className="px-4 py-3 text-gray-400 text-xs">{String(product.komposisi || '-')}</td>
-                          <td className="px-4 py-3 text-gray-400 text-xs">{String(product.principle || '-')}</td>
-                          <td className="px-4 py-3 text-gray-400">{String(product.satuan || '-')}</td>
-                          <td className="px-4 py-3 text-right font-semibold">
-                            {product.harga_jual_ragasi ? `Rp ${Number(product.harga_jual_ragasi).toLocaleString('id-ID')}` : '-'}
-                          </td>
-                          <td className="px-4 py-3 text-center">{Number(product.stok || 0)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                
-                {/* Pagination Controls */}
-                {totalPages > 1 && (
-                  <div className="flex justify-center items-center gap-2 mt-6 pb-4">
-                    <button
-                      onClick={() => setProductPage(p => Math.max(p - 1, 1))}
-                      disabled={productPage === 1}
-                      className="px-3 py-2 bg-gray-300 text-gray-700 rounded hover:bg-gray-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      ← Previous
-                    </button>
-                    
-                    <div className="flex gap-1">
-                      {Array.from({ length: totalPages }, (_, i) => i + 1).map(pageNum => (
-                        <button
-                          key={pageNum}
-                          onClick={() => setProductPage(pageNum)}
-                          className={`px-3 py-2 rounded ${
-                            productPage === pageNum
-                              ? 'bg-blue-500 text-white font-bold'
-                              : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                          }`}
-                        >
-                          {pageNum}
-                        </button>
-                      ))}
-                    </div>
-                    
-                    <button
-                      onClick={() => setProductPage(p => Math.min(p + 1, totalPages))}
-                      disabled={productPage === totalPages}
-                      className="px-3 py-2 bg-gray-300 text-gray-700 rounded hover:bg-gray-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      Next →
-                    </button>
-                  </div>
-                )}
-                </>
-              )}
-            </div>
           </div>
         )}
 

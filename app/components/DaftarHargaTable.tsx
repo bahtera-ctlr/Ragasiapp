@@ -208,7 +208,7 @@ export default function DaftarHargaTable() {
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">Komposisi</th>
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">Principle</th>
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">Golongan</th>
-                      <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">Program</th>
+                      <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">TP</th>
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-right text-xs font-medium">HJR</th>
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-right text-xs font-medium">Stok</th>
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-right text-xs font-medium">Diskon</th>

@@ -325,7 +325,8 @@ export function exportInvoiceItemsToCSV(invoice: ExportRow, orderItems?: ExportR
 }
 
 // EXPORT PRODUCTS TO CSV
-// Format: NB, GOL, PRO, POIN, Nama Barang, Komposisi, Principle, Sat, HJR, Stok
+// Format sama dengan file import (export Zahir), pemisah titik koma:
+// NB; GOL; TP; BF; Point; Nama Barang; NOT; Komposisi; Principal; Sat K; HJR; STOCK; Sat B; ISI
 export function exportProductsToCSV(products: ExportRow[]) {
   if (!products || products.length === 0) {
     console.error('No products to export');
@@ -333,39 +334,37 @@ export function exportProductsToCSV(products: ExportRow[]) {
     return;
   }
 
-  // Transform products to CSV format matching the import format
+  const keys = ['NB', 'GOL', 'TP', 'BF', 'Point', 'Nama Barang', 'NOT', 'Komposisi', 'Principal', 'Sat K', 'HJR', 'STOCK', 'Sat B', 'ISI'];
+  const text = (v: unknown) => (v === null || v === undefined ? '' : String(v));
+
   const csvData = products.map((product) => ({
-    'NB': product.nomor_barang || '-',
-    'GOL': product.golongan_barang || '-',
-    'PRO': product.program || '-',
-    'POIN': product.bobot_poin || '-',
-    'Nama Barang': product.nama_barang || '-',
-    'Komposisi': product.komposisi || '-',
-    'Principle': product.principle || '-',
-    'Sat': product.satuan || '-',
-    'HJR': product.harga_jual_ragasi ? `${product.harga_jual_ragasi}` : '-',
-    'Stok': product.stok || '-',
+    'NB': text(product.nomor_barang),
+    'GOL': text(product.golongan_barang),
+    'TP': text(product.program),
+    'BF': text(product.barang_fokus),
+    'Point': product.bobot_poin ? text(product.bobot_poin) : '-',
+    'Nama Barang': text(product.nama_barang),
+    'NOT': text(product.nomor_terapi),
+    'Komposisi': text(product.komposisi),
+    'Principal': text(product.principle),
+    'Sat K': text(product.satuan),
+    'HJR': product.harga_jual_ragasi ? text(product.harga_jual_ragasi) : '',
+    'STOCK': product.harga_jual_ragasi || product.stok ? text(product.stok ?? 0) : '',
+    'Sat B': text(product.satuan_besar),
+    'ISI': text(product.isi_box),
   }));
 
-  // Create CSV Header
-  const keys = ['NB', 'GOL', 'PRO', 'POIN', 'Nama Barang', 'Komposisi', 'Principle', 'Sat', 'HJR', 'Stok'];
-  const csvHeader = keys.join(',');
-
-  // Create CSV Rows
-  const csvRows = csvData.map(row => {
-    return keys.map(key => {
+  const csvHeader = keys.join(';');
+  const csvRows = csvData.map(row =>
+    keys.map(key => {
       const value = row[key as keyof typeof row];
-      if (value === null || value === undefined) {
-        return '';
-      }
-      if (typeof value === 'string' && (value.includes(',') || value.includes('"') || value.includes('\n'))) {
+      if (value.includes(';') || value.includes('"') || value.includes('\n')) {
         return `"${value.replace(/"/g, '""')}"`;
       }
       return value;
-    }).join(',');
-  });
+    }).join(';')
+  );
 
-  // Combine header and rows
   const csvContent = [csvHeader, ...csvRows].join('\n');
 
   // Create Blob and Download

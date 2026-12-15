@@ -22,6 +22,7 @@ import { getSalesReport, replaceSalesReport, deleteAllSalesReport } from '@/lib/
 import { getOutlets } from '@/lib/export';
 import { buildInvoiceHistoryRecord } from '@/lib/invoice-history-parse';
 import DaftarHargaTable from '@/app/components/DaftarHargaTable';
+import DataBarangManager from '@/app/components/DataBarangManager';
 
 type SalesReportRow = {
   no_outlet: string;
@@ -204,7 +205,7 @@ export default function AdminSuperDashboard() {
   }, []);
 
   // Tab state
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'pengajuan-diskon' | 'historis-pengambilan' | 'report-sales' | 'akses-halaman' | 'kelola-data' | 'daftar-harga'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'pengajuan-diskon' | 'historis-pengambilan' | 'report-sales' | 'akses-halaman' | 'kelola-data' | 'daftar-harga' | 'data-barang'>('dashboard');
 
   // Kelola Data states
   type AdminInvoice = { id: string; outlet_id: string; outlet?: { name?: string; NIO?: string } | null; amount: number; status: string; faktur_status?: string; faktur_number?: string; shipment_status?: string; delivery_status?: string; created_at: string };
@@ -1482,6 +1483,7 @@ export default function AdminSuperDashboard() {
             { key: 'pengajuan-diskon',       label: 'Diskon',          icon: '💰', color: 'blue'   },
             { key: 'historis-pengambilan',   label: 'Historis',        icon: '🗂️', color: 'blue'   },
             { key: 'daftar-harga',           label: 'Daftar Harga',    icon: '💵', color: 'green'  },
+            { key: 'data-barang',            label: 'Data Barang',     icon: '📦', color: 'green'  },
             { key: 'report-sales',           label: 'Report Sales',    icon: '📈', color: 'green'  },
             { key: 'akses-halaman',          label: 'Akses Halaman',   icon: '🔗', color: 'purple' },
             { key: 'kelola-data',            label: 'Kelola Data',     icon: '🗑️', color: 'red'    },
@@ -2300,6 +2302,13 @@ export default function AdminSuperDashboard() {
       {activeTab === 'daftar-harga' && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <DaftarHargaTable />
+        </div>
+      )}
+
+      {/* DATA BARANG TAB */}
+      {activeTab === 'data-barang' && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <DataBarangManager />
         </div>
       )}
 

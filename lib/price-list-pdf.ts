@@ -90,7 +90,7 @@ export function generatePriceListPDF(
     pdf.text('Komposisi',   COL.komp.x + 1,              yy + 6);
     pdf.text('Principle',   COL.princ.x + 1,             yy + 6);
     pdf.text('Gol',         COL.gol.x + 1,               yy + 6);
-    pdf.text('Prog',        COL.prog.x + 1,              yy + 6);
+    pdf.text('TP',          COL.prog.x + 1,              yy + 6);
     pdf.text('HJR',         COL.hjr.x + COL.hjr.w - 1,   yy + 6, { align: 'right' });
     pdf.text('Stok',        COL.stok.x + COL.stok.w - 1, yy + 6, { align: 'right' });
     pdf.text('Diskon',      COL.disk.x + COL.disk.w - 1, yy + 6, { align: 'right' });

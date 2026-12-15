@@ -12,6 +12,9 @@ export interface StagingProduct {
   harga_jual_ragasi?: number;
   stok?: number;
   isi_box?: number;
+  barang_fokus?: string;
+  nomor_terapi?: string;
+  satuan_besar?: string;
 }
 
 /**
@@ -40,6 +43,9 @@ function parseNumber(value: string | number | null | undefined): number | undefi
         // Comma is decimal separator (Indonesian: 1.234,56)
         numStr = numStr.substring(0, lastDot).replace(/\./g, '') + numStr.substring(lastDot).replace('.', '').replace(',', '.');
       }
+    } else if (/^-?\d{1,3}(\.\d{3})+$/.test(numStr)) {
+      // Hanya titik dengan kelompok 3 digit -> pemisah ribuan Indonesia ("1.081" = 1081)
+      numStr = numStr.replace(/\./g, '');
     } else if (numStr.includes(',')) {
       // Only has comma - check if looks like decimal or thousands
       const afterComma = numStr.split(',')[1];
@@ -114,7 +120,7 @@ export async function uploadStagingProducts(products: StagingProduct[]) {
         console.error('Insert error detail:', { message: insertError.message, code: insertError.code, details: insertError.details, hint: insertError.hint });
 
         // Jika kolom isi_box belum ada di database, mulai ulang dari batch pertama tanpa isi_box
-        const isColumnMissing = errMsg.includes('isi_box') || insertError.code === '42703';
+        const isColumnMissing = errMsg.includes('isi_box');
         if (isColumnMissing && i === 0) {
           console.warn('Kolom isi_box belum ada di database. Upload tanpa isi_box...');
           rowsToInsert = products.map(({ isi_box: _omit, ...rest }) => rest);
@@ -122,6 +128,9 @@ export async function uploadStagingProducts(products: StagingProduct[]) {
           continue;
         }
 
+        if (/barang_fokus|nomor_terapi|satuan_besar/.test(errMsg)) {
+          return { error: 'Kolom BF / NOT / Sat B belum ada di database. Jalankan dulu file database/add-product-bf-not-satb.sql di Supabase SQL Editor, lalu upload ulang.' };
+        }
         return { error: `Gagal mengupload data barang: ${errMsg}` };
       }
 
@@ -136,144 +145,135 @@ export async function uploadStagingProducts(products: StagingProduct[]) {
 }
 
 /**
- * Parse CSV file content
- * Expected format: NB, GOL, PRO, POIN, Nama Barang, Komposisi, Principle, Sat, HJE, Stok
- * Automatically detects delimiter (comma, tab, semicolon)
+ * Pecah isi CSV menjadi baris & sel. Mendukung sel ber-tanda kutip yang berisi
+ * pemisah, tanda kutip ganda ("") dan baris baru (nama barang 2 baris dari Excel).
+ */
+function splitCsv(content: string, delimiter: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < content.length; i++) {
+    const ch = content[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (content[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"' && cell.trim() === '') {
+      inQuotes = true;
+      cell = '';
+    } else if (ch === delimiter) {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && content[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell !== '' || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** Teks sel: spasi ganda / baris baru dirapikan; "-", "#N/A", "####" dianggap kosong. */
+function cleanText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const v = value.replace(/\s+/g, ' ').trim();
+  if (!v || v === '-' || v.toUpperCase() === '#N/A' || /^#+$/.test(v)) return undefined;
+  return v;
+}
+
+/**
+ * Parse CSV Data Barang (export Zahir)
+ * Format: NB; GOL; TP; BF; Point; Nama Barang; NOT; Komposisi; Principal; Sat K; HJR; STOCK; Sat B; ISI
+ * Format lama (PRO, POIN, Principle, Sat, Stok) tetap dikenali.
+ * Pemisah dideteksi otomatis (titik koma, tab, koma).
  */
 export function parseCsvData(csvContent: string): { data: StagingProduct[]; error?: string; duplicatesRemoved?: number } {
   try {
-    const lines = csvContent.trim().split('\n');
-    
-    if (lines.length < 2) {
-      return { data: [], error: 'File minimal harus memiliki header dan 1 baris data' };
-    }
+    const content = csvContent.replace(/^﻿/, '');
+    const headerLine = content.split(/\r?\n/)[0] || '';
 
-    // Auto-detect delimiter
-    const headerLine = lines[0];
     let delimiter = ',';
-    
-    // Try to detect delimiter (tab, comma, semicolon)
     if (headerLine.includes('\t')) {
       delimiter = '\t';
     } else if (headerLine.includes(';')) {
       delimiter = ';';
     }
 
-    const headers = headerLine.split(delimiter).map(h => h.trim().toLowerCase());
+    const rows = splitCsv(content, delimiter).filter(r => r.some(c => c.trim() !== ''));
+    if (rows.length < 2) {
+      return { data: [], error: 'File minimal harus memiliki header dan 1 baris data' };
+    }
 
-    // Find column indices (flexible matching)
-    const nbIdx = headers.findIndex(h => 
-      h === 'nb' || 
-      h.includes('nomor') || 
-      h.includes('no barang') ||
-      h.startsWith('nb')
-    );
-    
-    const namaIdx = headers.findIndex(h => 
-      h.includes('nama') && h.includes('barang') ||
-      h === 'nama_barang' ||
-      h === 'nama barang' ||
-      h === 'nama'
-    );
-    
-    const golIdx = headers.findIndex(h => 
-      h === 'gol' || 
-      h.includes('golongan') ||
-      h === 'golongan barang'
-    );
-    
-    const proIdx = headers.findIndex(h => 
-      h === 'pro' || 
-      h === 'program'
-    );
-    
-    const poinIdx = headers.findIndex(h => 
-      h === 'poin' || 
-      h === 'bobot poin' ||
-      h === 'bobot_poin' ||
-      h.includes('bobot') ||
-      h.startsWith('poin')
-    );
-    
-    const komposisiIdx = headers.findIndex(h => h === 'komposisi');
-    
-    const principleIdx = headers.findIndex(h => 
-      h === 'principle' || 
-      h === 'principal' || 
-      h === 'pabrikan'
-    );
-    
-    const satIdx = headers.findIndex(h => 
-      h === 'sat' || 
-      h === 'satuan harga' ||
-      h === 'satuan_harga' ||
-      h.includes('satuan') ||
-      h.startsWith('sat')
-    );
-    
-    const hjeIdx = headers.findIndex(h => 
-      h === 'hjr' || 
-      h === 'hje' || 
-      h === 'harga jual ragasi' ||
-      h === 'harga_jual_ragasi' ||
-      h.includes('hjr') ||
-      h.includes('hje')
-    );
-    
-    const stokIdx = headers.findIndex(h =>
-      h === 'stok' ||
-      h === 'stock' ||
-      h === 'qty' ||
-      h.startsWith('stock r') // handles "stock r1", "stock r2" etc.
-    );
+    const headers = rows[0].map(h => h.replace(/\s+/g, ' ').trim().toLowerCase());
+    const col = (...names: string[]) => headers.findIndex(h => names.includes(h));
 
-    const isiBoxIdx = headers.findIndex(h =>
-      h === 'isi' ||
-      h === 'isi_box' ||
-      h === 'isi box'
-    );
+    const nbIdx = col('nb', 'nomor barang', 'no barang', 'nomor_barang');
+    const golIdx = col('gol', 'golongan', 'golongan barang', 'golongan_barang');
+    const tpIdx = col('tp', 'target product', 'pro', 'program');
+    const bfIdx = col('bf', 'barang fokus', 'barang_fokus');
+    const poinIdx = col('point', 'poin', 'bobot poin', 'bobot_poin');
+    const namaIdx = col('nama barang', 'nama_barang', 'nama');
+    const notIdx = col('not', 'nomor terapi', 'number of terapi', 'nomor_terapi');
+    const komposisiIdx = col('komposisi');
+    const principleIdx = col('principal', 'principle', 'pabrikan');
+    const satKIdx = col('sat k', 'satuan kecil', 'sat', 'satuan', 'satuan harga', 'satuan_harga');
+    const hjrIdx = col('hjr', 'hje', 'harga jual ragasi', 'harga_jual_ragasi');
+    const stokIdx = col('stock', 'stok', 'qty');
+    const satBIdx = col('sat b', 'satuan besar', 'satuan_besar');
+    const isiIdx = col('isi', 'isi box', 'isi_box');
 
     if (nbIdx === -1 || namaIdx === -1) {
-      console.error('Missing columns! Headers found:', headers);
       return {
         data: [],
-        error: `File harus memiliki kolom: NB (Nomor Barang) dan Nama Barang. Headers ditemukan: ${headers.join(', ')}`
+        error: `File harus memiliki kolom: NB dan Nama Barang. Kolom ditemukan: ${headers.join(', ')}`
       };
     }
 
-    // Parse data rows
+    const get = (cells: string[], idx: number) => (idx === -1 ? undefined : cleanText(cells[idx]));
     const products: StagingProduct[] = [];
 
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) continue; // Skip empty lines
+    for (let i = 1; i < rows.length; i++) {
+      const cells = rows[i];
+      const nomorBarang = get(cells, nbIdx);
+      const namaBarang = get(cells, namaIdx);
+      if (!nomorBarang || !namaBarang) continue;
 
-      const cells = line.split(delimiter).map(c => c.trim());
+      const stokRaw = stokIdx !== -1 ? parseNumber(cells[stokIdx]) : undefined;
+      const isiRaw = isiIdx !== -1 ? parseNumber(cells[isiIdx]) : undefined;
 
-      const nomorBarang = cells[nbIdx];
-      const namaBarang = cells[namaIdx];
-
-      if (!nomorBarang || !namaBarang) {
-        continue;
-      }
-
-      const isiRaw = isiBoxIdx !== -1 ? parseNumber(cells[isiBoxIdx]) : undefined;
-
-      const product: StagingProduct = {
+      products.push({
         nomor_barang: nomorBarang,
-        golongan_barang: golIdx !== -1 && cells[golIdx] ? cells[golIdx] : undefined,
-        program: proIdx !== -1 && cells[proIdx] ? cells[proIdx] : undefined,
-        bobot_poin: poinIdx !== -1 ? parseNumber(cells[poinIdx]) : undefined,
+        golongan_barang: get(cells, golIdx),
+        program: get(cells, tpIdx),
+        barang_fokus: get(cells, bfIdx),
+        bobot_poin: poinIdx !== -1 ? parseNumber(get(cells, poinIdx)) : undefined,
         nama_barang: namaBarang,
-        komposisi: komposisiIdx !== -1 && cells[komposisiIdx] ? cells[komposisiIdx] : undefined,
-        principle: principleIdx !== -1 && cells[principleIdx] ? cells[principleIdx] : undefined,
-        satuan: satIdx !== -1 && cells[satIdx] ? cells[satIdx].trim() : undefined,
-        harga_jual_ragasi: hjeIdx !== -1 ? parseNumber(cells[hjeIdx]) : undefined,
-        stok: stokIdx !== -1 ? Math.floor(parseNumber(cells[stokIdx]) || 0) : undefined,
+        nomor_terapi: get(cells, notIdx),
+        komposisi: get(cells, komposisiIdx),
+        principle: get(cells, principleIdx),
+        satuan: get(cells, satKIdx),
+        harga_jual_ragasi: hjrIdx !== -1 ? parseNumber(cells[hjrIdx]) : undefined,
+        stok: stokIdx !== -1 ? Math.floor(stokRaw || 0) : undefined,
+        satuan_besar: get(cells, satBIdx),
         isi_box: isiRaw !== undefined && isiRaw > 0 ? Math.round(isiRaw) : undefined,
-      };
-
-      products.push(product);
+      });
     }
 
     // Baris dengan NB yang sama bikin insert gagal (unique constraint), meski
