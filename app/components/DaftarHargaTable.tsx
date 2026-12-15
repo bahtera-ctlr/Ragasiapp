@@ -125,7 +125,6 @@ export default function DaftarHargaTable() {
         principle: r.principle,
         komposisi: r.komposisi,
         golongan: r.golongan_barang,
-        program: r.program,
         hjr: r.harga_jual_ragasi || 0,
         stok: r.stok,
         rate: r.rate,
@@ -209,6 +208,7 @@ export default function DaftarHargaTable() {
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">Komposisi</th>
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">Principle</th>
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">Golongan</th>
+                      <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">BF</th>
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">TP</th>
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-right text-xs font-medium">HJR</th>
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-right text-xs font-medium">Stok</th>
@@ -223,6 +223,13 @@ export default function DaftarHargaTable() {
                         <td className="px-3 py-2.5 text-sm text-gray-400">{row.komposisi || '-'}</td>
                         <td className="px-3 py-2.5 text-sm text-gray-400">{row.principle || '-'}</td>
                         <td className="px-3 py-2.5 text-sm text-gray-400">{row.golongan_barang || '-'}</td>
+                        <td className="px-3 py-2.5 text-sm">
+                          {row.barang_fokus ? (
+                            <span className="inline-block px-2 py-0.5 rounded bg-green-500/20 text-green-400 text-xs font-semibold">{row.barang_fokus}</span>
+                          ) : (
+                            <span className="text-gray-500">-</span>
+                          )}
+                        </td>
                         <td className="px-3 py-2.5 text-sm">
                           {row.program && row.program.toUpperCase() === 'TP' ? (
                             <span className="inline-block px-2 py-0.5 rounded bg-orange-500/20 text-orange-400 text-xs font-semibold">TP</span>
@@ -240,7 +247,7 @@ export default function DaftarHargaTable() {
                     ))}
                     {paginatedRows.length === 0 && (
                       <tr>
-                        <td colSpan={9} className="px-4 py-8 text-center text-gray-500">
+                        <td colSpan={10} className="px-4 py-8 text-center text-gray-500">
                           Tidak ada barang yang cocok dengan filter.
                         </td>
                       </tr>

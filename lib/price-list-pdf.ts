@@ -5,7 +5,6 @@ export type PriceListPdfRow = {
   principle: string | null;
   komposisi: string | null;
   golongan: string | null;
-  program: string | null;
   hjr: number;
   stok: number | null;
   rate: number;
@@ -59,25 +58,26 @@ export function generatePriceListPDF(
 
   let y = 28;
 
+  // Urutan kolom PDF: No, Nama, Komposisi, Principle, Gol, HJR, Diskon, Nett, Stok
   const COL = {
     no:    { x: 0, w: 8  },
-    nama:  { x: 0, w: 58 },
-    komp:  { x: 0, w: 42 },
-    princ: { x: 0, w: 28 },
-    gol:   { x: 0, w: 13 },
-    prog:  { x: 0, w: 13 },
-    hjr:   { x: 0, w: 20 },
-    stok:  { x: 0, w: 14 },
+    nama:  { x: 0, w: 70 },
+    komp:  { x: 0, w: 60 },
+    princ: { x: 0, w: 34 },
+    gol:   { x: 0, w: 12 },
+    hjr:   { x: 0, w: 22 },
     disk:  { x: 0, w: 16 },
-    nett:  { x: 0, w: 20 },
+    nett:  { x: 0, w: 22 },
+    stok:  { x: 0, w: 16 },
   };
+  // Sisa lebar halaman diberikan ke kolom Komposisi
+  const fixedWidth = (Object.keys(COL) as (keyof typeof COL)[]).reduce((sum, k) => sum + COL[k].w, 0);
+  COL.komp.w += Math.max(0, contentWidth - fixedWidth);
   let cursor = margin;
   (Object.keys(COL) as (keyof typeof COL)[]).forEach((k) => {
     COL[k].x = cursor;
     cursor += COL[k].w;
   });
-  const used = cursor - margin;
-  COL.nett.w += contentWidth - used;
 
   const drawTableHeader = (yy: number) => {
     setFill(...PRIMARY);
@@ -90,11 +90,10 @@ export function generatePriceListPDF(
     pdf.text('Komposisi',   COL.komp.x + 1,              yy + 6);
     pdf.text('Principle',   COL.princ.x + 1,             yy + 6);
     pdf.text('Gol',         COL.gol.x + 1,               yy + 6);
-    pdf.text('TP',          COL.prog.x + 1,              yy + 6);
     pdf.text('HJR',         COL.hjr.x + COL.hjr.w - 1,   yy + 6, { align: 'right' });
-    pdf.text('Stok',        COL.stok.x + COL.stok.w - 1, yy + 6, { align: 'right' });
     pdf.text('Diskon',      COL.disk.x + COL.disk.w - 1, yy + 6, { align: 'right' });
     pdf.text('Nett',        COL.nett.x + COL.nett.w - 1, yy + 6, { align: 'right' });
+    pdf.text('Stok',        COL.stok.x + COL.stok.w - 1, yy + 6, { align: 'right' });
     return yy + 9;
   };
 
@@ -105,7 +104,9 @@ export function generatePriceListPDF(
     const kompLines = pdf.splitTextToSize(row.komposisi || '-', COL.komp.w - 2);
     const princLines = pdf.splitTextToSize(row.principle || '-', COL.princ.w - 2);
     const lineCount = Math.max(nameLines.length, kompLines.length, princLines.length, 1);
-    const rowH = Math.max(lineCount * 3.6, 6.5);
+    // Baris pertama di y + 4.5, baris berikutnya +3.6, ditambah jarak bawah
+    // (rumus lama membuat komposisi 2 baris terpotong oleh baris berikutnya)
+    const rowH = Math.max(4.5 + (lineCount - 1) * 3.6 + 2.2, 6.5);
 
     if (y + rowH > pageHeight - 14) {
       pdf.addPage();
@@ -125,23 +126,17 @@ export function generatePriceListPDF(
     princLines.forEach((line: string, li: number) => pdf.text(line, COL.princ.x + 1, y + 4.5 + li * 3.6));
     kompLines.forEach((line: string, li: number) => pdf.text(line, COL.komp.x + 1, y + 4.5 + li * 3.6));
     pdf.text(row.golongan || '-', COL.gol.x + 1, y + 4.5);
-    if (row.program && row.program.toUpperCase() === 'TP') {
-      setColor(210, 110, 20);
-      pdf.setFont('helvetica', 'bold');
-      pdf.text('TP', COL.prog.x + 1, y + 4.5);
-      pdf.setFont('helvetica', 'normal');
-      setColor(...GRAY_D);
-    } else {
-      pdf.text(row.program || '-', COL.prog.x + 1, y + 4.5);
-    }
     pdf.text(rp(row.hjr), COL.hjr.x + COL.hjr.w - 1, y + 4.5, { align: 'right' });
-    const stok = row.stok ?? 0;
-    if (stok <= 0) setColor(200, 40, 40); else setColor(...GRAY_D);
-    pdf.text(`${stok.toLocaleString('id-ID')}`, COL.stok.x + COL.stok.w - 1, y + 4.5, { align: 'right' });
     setColor(...GRAY_M);
     pdf.text(`${row.rate}%`, COL.disk.x + COL.disk.w - 1, y + 4.5, { align: 'right' });
     setColor(...GRAY_D);
+    pdf.setFont('helvetica', 'bold');
     pdf.text(rp(row.nett), COL.nett.x + COL.nett.w - 1, y + 4.5, { align: 'right' });
+    pdf.setFont('helvetica', 'normal');
+    const stok = row.stok ?? 0;
+    if (stok <= 0) setColor(200, 40, 40); else setColor(...GRAY_D);
+    pdf.text(`${stok.toLocaleString('id-ID')}`, COL.stok.x + COL.stok.w - 1, y + 4.5, { align: 'right' });
+    setColor(...GRAY_D);
 
     y += rowH;
   });

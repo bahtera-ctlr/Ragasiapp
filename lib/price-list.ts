@@ -8,13 +8,14 @@ export type PriceListProduct = {
   komposisi: string | null;
   golongan_barang: string | null;
   program: string | null;
+  barang_fokus: string | null;
   satuan: string | null;
   harga_jual_ragasi: number;
   stok: number | null;
 };
 
 const PRICE_LIST_COLS =
-  'id, nomor_barang, nama_barang, principle, komposisi, golongan_barang, program, satuan, harga_jual_ragasi, stok';
+  'id, nomor_barang, nama_barang, principle, komposisi, golongan_barang, program, barang_fokus, satuan, harga_jual_ragasi, stok';
 
 export async function getAllPriceListProducts(): Promise<{ data?: PriceListProduct[]; error?: string }> {
   try {
