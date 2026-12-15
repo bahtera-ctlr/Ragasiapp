@@ -125,12 +125,14 @@ export default function DaftarHargaTable() {
         principle: r.principle,
         komposisi: r.komposisi,
         golongan: r.golongan_barang,
+        poin: r.bobot_poin,
         hjr: r.harga_jual_ragasi || 0,
         stok: r.stok,
         rate: r.rate,
         nett: r.nett,
       })),
-      terms
+      terms,
+      cluster === 'C1'
     );
   };
 
@@ -204,6 +206,9 @@ export default function DaftarHargaTable() {
                 <table className="w-full whitespace-nowrap">
                   <thead>
                     <tr className="border-b border-gray-700">
+                      {cluster === 'C1' && (
+                        <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-right text-xs font-medium">Poin</th>
+                      )}
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">Nama Barang</th>
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">Komposisi</th>
                       <th className="sticky top-0 z-10 bg-gray-800 px-3 py-3 text-left text-xs font-medium">Principle</th>
@@ -219,6 +224,11 @@ export default function DaftarHargaTable() {
                   <tbody>
                     {paginatedRows.map((row) => (
                       <tr key={row.id} className="border-b border-gray-700 hover:bg-gray-800">
+                        {cluster === 'C1' && (
+                          <td className="px-3 py-2.5 text-sm text-right text-yellow-300">
+                            {row.bobot_poin ? Number(row.bobot_poin).toLocaleString('id-ID') : '-'}
+                          </td>
+                        )}
                         <td className="px-3 py-2.5 text-sm">{row.nama_barang}</td>
                         <td className="px-3 py-2.5 text-sm text-gray-400">{row.komposisi || '-'}</td>
                         <td className="px-3 py-2.5 text-sm text-gray-400">{row.principle || '-'}</td>
@@ -247,7 +257,7 @@ export default function DaftarHargaTable() {
                     ))}
                     {paginatedRows.length === 0 && (
                       <tr>
-                        <td colSpan={10} className="px-4 py-8 text-center text-gray-500">
+                        <td colSpan={cluster === 'C1' ? 11 : 10} className="px-4 py-8 text-center text-gray-500">
                           Tidak ada barang yang cocok dengan filter.
                         </td>
                       </tr>

@@ -5,6 +5,7 @@ export type PriceListPdfRow = {
   principle: string | null;
   komposisi: string | null;
   golongan: string | null;
+  poin?: number | null;
   hjr: number;
   stok: number | null;
   rate: number;
@@ -15,7 +16,9 @@ export function generatePriceListPDF(
   clusterLabel: string,
   filterSummary: string,
   rows: PriceListPdfRow[],
-  terms: { extra: string[]; general: string[] }
+  terms: { extra: string[]; general: string[] },
+  /** Cluster 1: kolom pertama berisi Poin (menggantikan No). */
+  showPoin = false
 ): void {
   if (!rows || rows.length === 0) {
     alert('Tidak ada data untuk diunduh. Sesuaikan filter terlebih dahulu.');
@@ -58,9 +61,9 @@ export function generatePriceListPDF(
 
   let y = 28;
 
-  // Urutan kolom PDF: No, Nama, Komposisi, Principle, Gol, HJR, Diskon, Nett, Stok
+  // Urutan kolom PDF: No (atau Poin untuk Cluster 1), Nama, Komposisi, Principle, Gol, HJR, Diskon, Nett, Stok
   const COL = {
-    no:    { x: 0, w: 8  },
+    no:    { x: 0, w: showPoin ? 12 : 8 },
     nama:  { x: 0, w: 70 },
     komp:  { x: 0, w: 60 },
     princ: { x: 0, w: 34 },
@@ -85,7 +88,8 @@ export function generatePriceListPDF(
     setColor(...WHITE);
     pdf.setFontSize(7);
     pdf.setFont('helvetica', 'bold');
-    pdf.text('No',          COL.no.x + 1,               yy + 6);
+    if (showPoin) pdf.text('Poin', COL.no.x + COL.no.w - 2, yy + 6, { align: 'right' });
+    else pdf.text('No',          COL.no.x + 1,               yy + 6);
     pdf.text('Nama Barang', COL.nama.x + 1,              yy + 6);
     pdf.text('Komposisi',   COL.komp.x + 1,              yy + 6);
     pdf.text('Principle',   COL.princ.x + 1,             yy + 6);
@@ -121,7 +125,12 @@ export function generatePriceListPDF(
     setColor(...GRAY_D);
     pdf.setFontSize(7);
     pdf.setFont('helvetica', 'normal');
-    pdf.text(`${idx + 1}`, COL.no.x + 1, y + 4.5);
+    if (showPoin) {
+      const poin = row.poin ? Number(row.poin).toLocaleString('id-ID') : '-';
+      pdf.text(poin, COL.no.x + COL.no.w - 2, y + 4.5, { align: 'right' });
+    } else {
+      pdf.text(`${idx + 1}`, COL.no.x + 1, y + 4.5);
+    }
     nameLines.forEach((line: string, li: number) => pdf.text(line, COL.nama.x + 1, y + 4.5 + li * 3.6));
     princLines.forEach((line: string, li: number) => pdf.text(line, COL.princ.x + 1, y + 4.5 + li * 3.6));
     kompLines.forEach((line: string, li: number) => pdf.text(line, COL.komp.x + 1, y + 4.5 + li * 3.6));
