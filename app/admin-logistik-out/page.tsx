@@ -403,7 +403,7 @@ export default function PetugasExpedisiDashboard() {
       <header className="bg-gray-900 border-b border-gray-800">
         <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
           <div>
-            <h1 className="text-2xl font-bold">Admin Ekspedisi Dashboard</h1>
+            <h1 className="text-2xl font-bold">Petugas Ekspedisi</h1>
             <p className="text-gray-400 text-sm">Kelola pengiriman & tracking shipment</p>
           </div>
           <div className="flex items-center gap-3">

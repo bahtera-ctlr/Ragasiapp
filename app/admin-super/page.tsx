@@ -85,8 +85,7 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: 'marketing', label: 'Marketing' },
   { value: 'fakturis', label: 'Fakturis' },
   { value: 'admin_logistik', label: 'Admin Logistik' },
-  { value: 'admin_ekspedisi', label: 'Admin Ekspedisi' },
-  { value: 'petugas_ekspedisi', label: 'Petugas Ekspedisi' },
+  { value: 'admin_ekspedisi', label: 'Petugas Ekspedisi' },
   { value: 'super_admin', label: 'Super Admin' },
 ];
 
@@ -96,7 +95,6 @@ const ROLE_COLORS_DARK: Record<UserRole, string> = {
   fakturis: 'bg-blue-900 text-blue-200',
   admin_logistik: 'bg-orange-900 text-orange-200',
   admin_ekspedisi: 'bg-red-900 text-red-200',
-  petugas_ekspedisi: 'bg-pink-900 text-pink-200',
   super_admin: 'bg-yellow-900 text-yellow-200',
 };
 
@@ -2507,8 +2505,7 @@ export default function AdminSuperDashboard() {
               { label: 'Admin Keuangan', desc: 'Setujui order & kelola keuangan', icon: '💰', path: '/admin-keuangan' },
               { label: 'Fakturis', desc: 'Input faktur Zahir & upload foto', icon: '📝', path: '/fakturis' },
               { label: 'Admin Logistik (Masuk)', desc: 'Packing & verifikasi barang', icon: '📦', path: '/admin-logistik-in' },
-              { label: 'Admin Ekspedisi', desc: 'Rencanakan & update pengiriman', icon: '🚚', path: '/admin-logistik-out' },
-              { label: 'Petugas Ekspedisi', desc: 'Lihat riwayat pengiriman', icon: '📋', path: '/petugas-ekspedisi' },
+              { label: 'Petugas Ekspedisi', desc: 'Rencanakan, kirim & riwayat pengiriman', icon: '🚚', path: '/admin-logistik-out' },
               { label: 'Si Joni (AI Assistant)', desc: 'Peluang barang per outlet (AI)', icon: '🤖', path: '/ai-assistant' },
             ].map((page) => (
               <div key={page.path} className="bg-gray-900 border border-gray-800 rounded-xl p-5 flex flex-col gap-3 hover:border-purple-600 transition-colors">

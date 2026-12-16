@@ -111,7 +111,7 @@ export default function LoginPage() {
         fakturis: '/fakturis',
         admin_logistik: '/admin-logistik-in',
         admin_ekspedisi: '/admin-logistik-out',
-        petugas_ekspedisi: '/petugas-ekspedisi',
+        petugas_ekspedisi: '/admin-logistik-out', // role lama, sudah disatukan
         super_admin: '/admin-super',
       };
 
