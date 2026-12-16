@@ -2049,7 +2049,7 @@ const productNormCache = useMemo(
               >
                 {fixing ? 'Batal' : !item.product ? '🔍 Pilih barang' : '🔄 Ganti barang'}
               </button>
-              {!item.product && (
+              {item.reason !== 'stok_kurang' && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2085,13 +2085,17 @@ const productNormCache = useMemo(
                 Hapus
               </button>
             </div>
-            {nskuPickLine === item.lineNo && !item.product && (
+            {nskuPickLine === item.lineNo && item.reason !== 'stok_kurang' && (
               <NskuPicker
                 tulisan={item.inputName}
                 daftar={nskuList}
                 onBatal={() => setNskuPickLine(null)}
                 onPilih={(n) => {
-                  setRbkItems((prev) => prev.map((r) => (r.lineNo === item.lineNo ? { ...r, nsku: true, nskuNama: n.nama } : r)));
+                  // Barang yang tadinya cocok ke NB dilepas: outlet ternyata minta barang lain (NSKU)
+                  setRbkItems((prev) => prev.map((r) => (r.lineNo === item.lineNo
+                    ? { ...r, product: null, reason: 'tidak_dikenali', suggestions: [], nsku: true, nskuNama: n.nama,
+                        satuanLabel: r.unitType === 'box' ? 'box' : r.unitType === 'strip' ? 'strip' : 'unit' }
+                    : r)));
                   setNskuAlias((m) => new Map(m).set(normNsku(item.inputName), n.id));
                   setNskuPickLine(null);
                   muatNsku().then(({ list, alias }) => { setNskuList(list); setNskuAlias(alias); });

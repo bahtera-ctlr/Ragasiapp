@@ -69,7 +69,7 @@ export function calculateSimilarity(input: string, productName: string): number 
 
 // ---------- Qty & satuan dari satu baris pesanan ----------
 
-const QTY_UNIT_RE = /^(?:box|boc|bov|bog|ball|bx|bk|bok|kotak|pcs|btl|botol|sachet|sach|strip|str|tab(?:let)?|kaps?(?:ul)?|bls|blstr|blister|biji|unit|lembar|pak(?:et)?|dus|karton|slop|lusin|lsn|selusin|roll|tube|tub|amp|ampul|vial|pot|fls)$/i;
+const QTY_UNIT_RE = /^(?:box|boc|bov|bog|ball|bx|bk|bok|kotak|pcs|btl|botol|sachet|sach|strip|str|tab(?:let)?|kaps?(?:ul)?|bls|blstr|blister|biji|unit|lembar|pak(?:et)?|dus|karton|slop|lusin|lsn|selusin|roll|tube|tub|amp|ampul|vial|pot|fls|flas|flash|flask)$/i;
 const BOX_UNIT_RE = /^(?:boc|bov|bog|ball|box|pak(?:et)?|bx|bk|bok|kotak|dus|karton)$/i;
 const STRIP_UNIT_RE = /^(?:str|strip|bls|blstr|blister|tab(?:let)?|kaps?(?:ul)?)$/i;
 
@@ -86,7 +86,7 @@ const rapikanSatuan = (u: string): string => {
   if (t === 'box') return 'box';
   if (/^(?:str|strip)$/i.test(u)) return 'strip';
   if (/^(?:bls|blstr|blister)$/i.test(u)) return 'blister';
-  if (/^(?:btl|botol)$/i.test(u)) return 'botol';
+  if (/^(?:btl|botol|fls|flas|flash|flask)$/i.test(u)) return 'botol';
   return u.toLowerCase();
 };
 
@@ -168,4 +168,20 @@ export function kecocokanKata(input: string[], nama: string[]): { skor: number; 
   }
   const merek = input.find((w) => !/^\d/.test(w));
   return { skor: cocok / total, merekCocok: !!merek && kataAda(merek, nama) };
+}
+
+/**
+ * Satuan pesanan bertolak belakang dengan satuan barang, mis. "berlocid 3 fls"
+ * (fls/flas = botol → sirup) tetapi barang yang cocok BERLOCID TAB (satuan STR).
+ * Dipakai agar pencocokan otomatis tidak memilih bentuk sediaan yang salah.
+ */
+export function satuanBertentangan(unitPesanan: string, satuanBarang: string | null | undefined): boolean {
+  const u = (unitPesanan || '').toLowerCase().trim();
+  const s = (satuanBarang || '').toUpperCase().trim();
+  if (!u || !s) return false;
+  const pesanBotol = /^(?:btl|botol|fls|flas|flash|flask)$/.test(u);
+  const pesanStrip = /^(?:str|strip|bls|blstr|blister|tab|tablet)$/.test(u);
+  const barangBotol = ['BTL', 'POT', 'KLG'].includes(s);
+  const barangStrip = ['STR', 'BLS'].includes(s);
+  return (pesanBotol && barangStrip) || (pesanStrip && barangBotol);
 }
