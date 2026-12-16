@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import RbkInputBulk from '@/app/components/RbkInputBulk';
 
 // Satu permintaan barang kosong (hasil fungsi rbk_daftar)
 type RbkRow = {
@@ -97,6 +98,7 @@ export default function RekapBarangKosong() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [bukaBulk, setBukaBulk] = useState(false);
 
   // Filter
   const [cari, setCari] = useState('');
@@ -426,12 +428,21 @@ export default function RekapBarangKosong() {
     <div className="space-y-4 text-gray-900">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-xl font-bold text-gray-800">📋 Rekap Barang Kosong</h2>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => setBukaBulk((v) => !v)}
+            className="text-sm px-3 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700">📥 Input Bulk RBK</button>
           <button onClick={exportCsv} disabled={loading || filtered.length === 0}
             className="text-sm px-3 py-2 rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:opacity-50">⬇️ Export CSV</button>
           <button onClick={load} className="text-sm px-3 py-2 rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50">🔄 Muat ulang</button>
         </div>
       </div>
+
+      {bukaBulk && (
+        <RbkInputBulk
+          onTutup={() => setBukaBulk(false)}
+          onSelesai={(pesan) => { setNotice(pesan); setBukaBulk(false); load(); }}
+        />
+      )}
 
       {notice && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-gray-900 text-white text-sm px-4 py-2 rounded-lg shadow-lg">
