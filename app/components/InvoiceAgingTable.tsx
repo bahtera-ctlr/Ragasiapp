@@ -154,6 +154,18 @@ export default function InvoiceAgingTable({
     return dueRows.reduce((sum, r) => sum + (r.saldo ?? 0), 0);
   }, [dueRows]);
 
+  // Kategori lewat jatuh tempo, dihitung dari Tgl Japo (sama dengan kolom DUE)
+  const lewatTempo = useMemo(() => {
+    const hitung = (minHari: number) => {
+      const r = filteredRows.filter(x => {
+        const o = computeHariOverdue(x.tgl_japo);
+        return o !== null && o > minHari;
+      });
+      return { count: r.length, saldo: r.reduce((sum, x) => sum + (x.saldo ?? 0), 0) };
+    };
+    return { lebih7: hitung(7), lebih14: hitung(14) };
+  }, [filteredRows]);
+
   return (
     <div>
       {canUpload && (
@@ -237,7 +249,7 @@ export default function InvoiceAgingTable({
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-3 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
         <div className="bg-gray-900 border border-gray-800 rounded-lg p-4">
           <p className="text-xs text-gray-400">Total Faktur</p>
           <p className="text-2xl font-bold">
@@ -248,6 +260,18 @@ export default function InvoiceAgingTable({
           <p className="text-xs text-gray-400">Sudah Jatuh Tempo</p>
           <p className="text-2xl font-bold text-red-400">
             {dueCount} <span className="text-base font-normal text-red-300/80">/ {formatRupiah(dueSaldo)}</span>
+          </p>
+        </div>
+        <div className="bg-gray-900 border border-orange-900/60 rounded-lg p-4">
+          <p className="text-xs text-gray-400">Lewat &gt; 7 Hari dari Jatuh Tempo</p>
+          <p className="text-2xl font-bold text-orange-400">
+            {lewatTempo.lebih7.count} <span className="text-base font-normal text-orange-300/80">/ {formatRupiah(lewatTempo.lebih7.saldo)}</span>
+          </p>
+        </div>
+        <div className="bg-gray-900 border border-red-900/60 rounded-lg p-4">
+          <p className="text-xs text-gray-400">Lewat &gt; 14 Hari dari Jatuh Tempo</p>
+          <p className="text-2xl font-bold text-red-500">
+            {lewatTempo.lebih14.count} <span className="text-base font-normal text-red-300/80">/ {formatRupiah(lewatTempo.lebih14.saldo)}</span>
           </p>
         </div>
       </div>
