@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState, useRef } from "react"
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { computeDiscountRate } from "@/lib/cluster-discount";
+import NskuPicker from "@/app/components/NskuPicker";
+import { muatNsku, normNsku, type Nsku } from "@/lib/nsku";
 
 type Outlet = {
   id: string;
@@ -55,6 +57,8 @@ type RbkItem = {
   suggestions?: Product[];
   /** Ditandai ME sebagai barang baru (belum ada di katalog Ragasi) — untuk pengajuan ke logistik */
   nsku?: boolean;
+  /** Nama NSKU tetap yang dipilih (mis. BIOMAG PLUS) */
+  nskuNama?: string;
 };
 
 function newBatchId(): string {
@@ -122,6 +126,10 @@ const [rbkEditQty, setRbkEditQty] = useState<number>(1);
 const [rbkEditUnit, setRbkEditUnit] = useState<RbkItem['unitType']>('satuan');
 // Alias / singkatan nama barang yang dipelajari dari koreksi marketing: nama ternormalisasi → NB
 const [aliasMap, setAliasMap] = useState<Map<string, string>>(new Map());
+// Daftar NSKU tetap + tulisan pesanan yang sudah dikenali sebagai NSKU
+const [nskuList, setNskuList] = useState<Nsku[]>([]);
+const [nskuAlias, setNskuAlias] = useState<Map<string, string>>(new Map());
+const [nskuPickLine, setNskuPickLine] = useState<number | null>(null);
 
 
   // FETCH ALIAS BARANG (dari koreksi marketing sebelumnya)
@@ -131,6 +139,7 @@ const [aliasMap, setAliasMap] = useState<Map<string, string>>(new Map());
       if (error || !Array.isArray(data)) return;
       setAliasMap(new Map((data as { alias_norm: string; nomor_barang: string }[]).map((a) => [a.alias_norm, a.nomor_barang])));
     })();
+    muatNsku().then(({ list, alias }) => { setNskuList(list); setNskuAlias(alias); });
   }, []);
 
   // FETCH OUTLETS
@@ -567,10 +576,14 @@ function handleBulkAdd() {
 
       notFound.push({ name: productName, qty: rawQty, suggestions });
       // Nama tidak dikenali → dicatat ke RBK sebagai "belum teridentifikasi" (tidak masuk invoice)
+      // Tulisan yang pernah ditandai NSKU → langsung dikenali sebagai NSKU yang sama
+      const nskuId = nskuAlias.get(normNsku(productName));
+      const nskuDikenal = nskuId ? nskuList.find((n) => n.id === nskuId) : undefined;
       newRbk.push({
         product: null, inputName: productName, inputLine: line.trim(), qty: rawQty, unitType,
         satuanLabel: unitType === 'box' ? 'box' : unitType === 'strip' ? 'strip' : 'unit',
         reason: 'tidak_dikenali', source: 'bulk',
+        nsku: !!nskuDikenal, nskuNama: nskuDikenal?.nama,
         suggestions: products
           .filter((p) => suggestions.includes(p.name))
           .slice(0, 3),
@@ -1899,7 +1912,7 @@ const productNormCache = useMemo(
                 <span className={`inline-block mt-1 text-[11px] px-2 py-0.5 rounded ${
                   isNsku ? 'bg-purple-100 text-purple-700' : unidentified ? 'bg-red-100 text-red-700' : item.reason === 'stok_kurang' ? 'bg-yellow-100 text-yellow-800' : 'bg-gray-200 text-gray-700'
                 }`}>
-                  {isNsku ? '🆕 NSKU (barang baru)' : unidentified ? 'Belum teridentifikasi' : item.reason === 'stok_kurang' ? 'Sisa (stok kurang)' : 'Stok kosong'}
+                  {isNsku ? `🆕 NSKU: ${item.nskuNama ?? 'barang baru'}` : unidentified ? 'Belum teridentifikasi' : item.reason === 'stok_kurang' ? 'Sisa (stok kurang)' : 'Stok kosong'}
                 </span>
               </div>
             </div>
@@ -2011,11 +2024,13 @@ const productNormCache = useMemo(
               {!item.product && (
                 <button
                   type="button"
-                  onClick={() =>
-                    setRbkItems((prev) =>
-                      prev.map((r) => (r.lineNo === item.lineNo ? { ...r, nsku: !r.nsku } : r))
-                    )
-                  }
+                  onClick={() => {
+                    if (isNsku) {
+                      setRbkItems((prev) => prev.map((r) => (r.lineNo === item.lineNo ? { ...r, nsku: false, nskuNama: undefined } : r)));
+                    } else {
+                      setNskuPickLine(nskuPickLine === item.lineNo ? null : item.lineNo);
+                    }
+                  }}
                   className={`text-xs px-3 py-1.5 rounded border ${
                     isNsku
                       ? 'border-purple-400 bg-white text-purple-700 hover:bg-purple-50'
@@ -2042,6 +2057,19 @@ const productNormCache = useMemo(
                 Hapus
               </button>
             </div>
+            {nskuPickLine === item.lineNo && !item.product && (
+              <NskuPicker
+                tulisan={item.inputName}
+                daftar={nskuList}
+                onBatal={() => setNskuPickLine(null)}
+                onPilih={(n) => {
+                  setRbkItems((prev) => prev.map((r) => (r.lineNo === item.lineNo ? { ...r, nsku: true, nskuNama: n.nama } : r)));
+                  setNskuAlias((m) => new Map(m).set(normNsku(item.inputName), n.id));
+                  setNskuPickLine(null);
+                  muatNsku().then(({ list, alias }) => { setNskuList(list); setNskuAlias(alias); });
+                }}
+              />
+            )}
           </div>
         );
       })}

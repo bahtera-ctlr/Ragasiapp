@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import NskuPicker from '@/app/components/NskuPicker';
+import { muatNsku, normNsku, type Nsku } from '@/lib/nsku';
 import { calculateSimilarity, kataPenting, kecocokanKata, normStr, outletWords, parseQtyLine, unitTypeOf, type UnitType } from '@/lib/product-match';
 
 type Produk = {
@@ -25,6 +27,7 @@ type Item = {
   product: Produk | null;
   saran: Produk[];
   nsku: boolean;
+  nskuNama?: string;
 };
 type Blok = {
   key: string;
@@ -59,6 +62,9 @@ export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan
   const [produk, setProduk] = useState<Produk[]>([]);
   const [outlets, setOutlets] = useState<Outlet[]>([]);
   const [aliasMap, setAliasMap] = useState<Map<string, string>>(new Map());
+  const [nskuList, setNskuList] = useState<Nsku[]>([]);
+  const [nskuAlias, setNskuAlias] = useState<Map<string, string>>(new Map());
+  const [nskuPick, setNskuPick] = useState<string | null>(null);
   const [memuat, setMemuat] = useState(true);
   const [gagalMuat, setGagalMuat] = useState<string | null>(null);
 
@@ -80,6 +86,9 @@ export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan
           ambilSemua<Outlet>('outlets', 'id, nio, name, me', true),
           supabase.rpc('rbk_alias_list'),
         ]);
+        const ns = await muatNsku();
+        setNskuList(ns.list);
+        setNskuAlias(ns.alias);
         setProduk(p);
         setOutlets(o);
         if (!a.error && Array.isArray(a.data)) {
@@ -188,7 +197,12 @@ export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan
       const p = parseQtyLine(line);
       if (!p.name) continue;
       const { product, saran } = cocokBarang(p.name);
-      aktif.items.push({ key: kunci(), line, inputName: p.name, qty: p.qty, unit: p.unit, unitType: p.unitType, product, saran, nsku: false });
+      const nskuId = product ? undefined : nskuAlias.get(normNsku(p.name));
+      const nskuDikenal = nskuId ? nskuList.find((n) => n.id === nskuId) : undefined;
+      aktif.items.push({
+        key: kunci(), line, inputName: p.name, qty: p.qty, unit: p.unit, unitType: p.unitType, product, saran,
+        nsku: !!nskuDikenal, nskuNama: nskuDikenal?.nama,
+      });
     }
     const ada = hasil.filter((b) => b.items.length > 0);
     if (ada.length === 0) {
@@ -204,7 +218,7 @@ export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan
     ubahBlok(bk, (b) => ({ ...b, items: b.items.map((i) => (i.key === ik ? f(i) : i)) }));
 
   function pilihBarang(bk: string, it: Item, p: Produk) {
-    ubahItem(bk, it.key, (i) => ({ ...i, product: p, saran: [], nsku: false }));
+    ubahItem(bk, it.key, (i) => ({ ...i, product: p, saran: [], nsku: false, nskuNama: undefined }));
     setCariBarang(null);
     // Sistem belajar: simpan alias (sama seperti koreksi di Sales Order)
     const n = normStr(it.inputName);
@@ -396,7 +410,7 @@ export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan
                       {i.product ? (
                         <span className="text-[11px] px-2 py-0.5 rounded bg-green-100 text-green-700 font-semibold">NB</span>
                       ) : i.nsku ? (
-                        <span className="text-[11px] px-2 py-0.5 rounded bg-purple-100 text-purple-700 font-semibold">🆕 NSKU (barang baru)</span>
+                        <span className="text-[11px] px-2 py-0.5 rounded bg-purple-100 text-purple-700 font-semibold">🆕 NSKU: {i.nskuNama ?? 'barang baru'}</span>
                       ) : (
                         <span className="text-[11px] px-2 py-0.5 rounded bg-orange-100 text-orange-700 font-semibold">Belum teridentifikasi</span>
                       )}
@@ -425,12 +439,25 @@ export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan
                         {i.product ? '🔄 Ganti barang' : '🔍 Pilih barang'}
                       </button>
                       {!i.product && (
-                        <button onClick={() => ubahItem(b.key, i.key, (x) => ({ ...x, nsku: !x.nsku }))}
+                        <button onClick={() => (i.nsku ? ubahItem(b.key, i.key, (x) => ({ ...x, nsku: false, nskuNama: undefined })) : setNskuPick(nskuPick === i.key ? null : i.key))}
                           className="text-xs px-2 py-2 rounded border border-purple-300 text-purple-700 bg-white hover:bg-purple-50">
                           {i.nsku ? 'Batal NSKU' : '🆕 NSKU'}
                         </button>
                       )}
                     </div>
+                    {nskuPick === i.key && !i.product && (
+                      <NskuPicker
+                        tulisan={i.inputName}
+                        daftar={nskuList}
+                        onBatal={() => setNskuPick(null)}
+                        onPilih={(n) => {
+                          ubahItem(b.key, i.key, (x) => ({ ...x, nsku: true, nskuNama: n.nama }));
+                          setNskuAlias((m) => new Map(m).set(normNsku(i.inputName), n.id));
+                          setNskuPick(null);
+                          muatNsku().then((r) => { setNskuList(r.list); setNskuAlias(r.alias); });
+                        }}
+                      />
+                    )}
                     {cariBarang?.item === i.key && (
                       <div className="mt-2">
                         <input autoFocus value={cariBarang.q} onChange={(e) => setCariBarang({ item: i.key, q: e.target.value })}

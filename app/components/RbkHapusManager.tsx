@@ -44,7 +44,7 @@ export default function RbkHapusManager() {
   const muat = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const { data, error } = await supabase.rpc('rbk_daftar', { p_dari: dari || null, p_sampai: sampai || null });
+    const { data, error } = await supabase.rpc('rbk_daftar', { p_dari: dari || '2000-01-01', p_sampai: sampai || null });
     if (error) setError(error.message);
     else setRows((data ?? []) as Row[]);
     setLoading(false);

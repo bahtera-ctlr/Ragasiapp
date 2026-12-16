@@ -29,6 +29,8 @@ type RbkRow = {
   stok_sekarang: number | null;
   satuan_barang: string | null;
   qty_alokasi: number | null;
+  nsku_id?: string | null;
+  nsku_nama?: string | null;
   ketersediaan: 'ready' | 'stok_kurang' | 'kosong' | null;
 };
 
@@ -79,7 +81,7 @@ function fmtQty(r: RbkRow) {
   }
   return q;
 }
-const namaBarang = (r: RbkRow) => r.nama_barang || r.input_name || '-';
+const namaBarang = (r: RbkRow) => r.nama_barang || r.nsku_nama || r.input_name || '-';
 const tglInput = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
 const tglMundur = (hari: number) => {
   const d = new Date();
@@ -234,12 +236,13 @@ export default function RekapBarangKosong() {
         a.rows.filter((r) => r.status === 'menunggu' && r.ketersediaan === 'ready').length);
   }, [filtered]);
 
-  // Usulan pengadaan NSKU: dikelompokkan per nama barang
+  // Usulan pengadaan NSKU: dikelompokkan per NSKU tetap (semua status dalam periode),
+  // termasuk permintaan yang NSKU-nya sudah dihubungkan ke NB.
   const nskuGroups = useMemo(() => {
     const groups = new Map<string, RbkRow[]>();
     for (const r of filtered) {
-      if (r.match_status !== 'nsku' || !isOpen(r)) continue;
-      const key = (r.input_name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (!r.nsku_id && r.match_status !== 'nsku') continue;
+      const key = r.nsku_id || 'nama:' + (r.input_name || '').trim().toLowerCase().replace(/\s+/g, ' ');
       const g = groups.get(key) ?? [];
       g.push(r);
       groups.set(key, g);
@@ -251,8 +254,13 @@ export default function RekapBarangKosong() {
           const s = (r.satuan_input || 'unit').toLowerCase();
           satuan.set(s, (satuan.get(s) ?? 0) + Number(r.qty_input ?? 0));
         }
+        const nb = g.find((r) => r.nomor_barang);
         return {
-          nama: g[0].input_name || '-',
+          nskuId: g[0].nsku_id ?? null,
+          nama: g[0].nsku_nama || (g[0].input_name || '-').toUpperCase(),
+          nb: nb ? `${nb.nama_barang} (NB ${nb.nomor_barang})` : null,
+          terbuka: g.filter(isOpen).length,
+          outletList: Array.from(new Set(g.map((r) => r.outlet_name || '-'))),
           outlet: new Set(g.map((r) => r.outlet_nio || r.outlet_name)).size,
           permintaan: g.length,
           totalQty: Array.from(satuan.entries()).map(([s, q]) => `${q.toLocaleString('id-ID')} ${s}`).join(' + '),
@@ -309,13 +317,25 @@ export default function RekapBarangKosong() {
 
   function salinNsku() {
     const lines = nskuGroups.map(
-      (g, i) => `${i + 1}. ${g.nama} — ${g.outlet} outlet, total ${g.totalQty} (terakhir ${fmtTgl(g.terakhir)})`
+      (g, i) => `${i + 1}. ${g.nama} — ${g.outlet} outlet, total ${g.totalQty} (terakhir ${fmtTgl(g.terakhir)})\n   Outlet: ${g.outletList.join(', ')}`
     );
     const text = `*Usulan Pengadaan Barang Baru (NSKU)*\n${lines.join('\n')}`;
     navigator.clipboard.writeText(text).then(
       () => setNotice('Daftar NSKU disalin'),
       () => setNotice('Gagal menyalin')
     );
+  }
+
+  async function hubungkanNsku(nskuId: string, nama: string, p: ProdukCari) {
+    if (!confirm(`Hubungkan semua permintaan NSKU ${nama} ke ${p.nama_barang} (NB ${p.nomor_barang})?\nOutlet yang meminta akan masuk daftar follow-up saat stok ada.`)) return;
+    const { data, error } = await supabase.rpc('nsku_hubungkan_barang', { p_nsku_id: nskuId, p_product_id: p.id });
+    if (error) {
+      setNotice(`Gagal: ${error.message}`);
+      return;
+    }
+    setKoreksiId(null);
+    setNotice(`${(data as { dihubungkan?: number })?.dihubungkan ?? 0} permintaan ${nama} dihubungkan ke NB ${p.nomor_barang}`);
+    load();
   }
 
   function exportCsv() {
@@ -628,7 +648,7 @@ export default function RekapBarangKosong() {
       {!loading && view === 'nsku' && (
         <div className="space-y-2">
           <div className="flex flex-wrap justify-between items-center gap-2 text-sm text-gray-600">
-            <span>{nskuGroups.length} barang baru diminta outlet (permintaan terbuka)</span>
+            <span>{nskuGroups.length} barang baru (NSKU) diminta outlet pada periode ini</span>
             <button onClick={salinNsku} disabled={nskuGroups.length === 0}
               className="px-3 py-1.5 rounded-lg bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50">📋 Copy untuk logistik</button>
           </div>
@@ -636,7 +656,7 @@ export default function RekapBarangKosong() {
             <div className="text-center text-gray-500 py-8 bg-white border border-gray-300 rounded-lg">Belum ada permintaan barang baru (NSKU) pada periode ini.</div>
           ) : (
             nskuGroups.map((g) => (
-              <details key={g.nama} className="bg-white border border-gray-300 rounded-lg">
+              <details key={g.nskuId ?? g.nama} className="bg-white border border-gray-300 rounded-lg">
                 <summary className="p-3 cursor-pointer list-none">
                   <div className="flex justify-between gap-2">
                     <div className="font-semibold text-gray-800 break-words">🆕 {g.nama}</div>
@@ -645,8 +665,35 @@ export default function RekapBarangKosong() {
                       <div className="text-xs text-gray-500">total {g.totalQty}</div>
                     </div>
                   </div>
-                  <div className="text-xs text-gray-500 mt-0.5">{g.permintaan} permintaan · terakhir {fmtTgl(g.terakhir)} · ketuk untuk detail</div>
+                  <div className="text-xs text-gray-500 mt-0.5">{g.permintaan} permintaan ({g.terbuka} masih terbuka) · terakhir {fmtTgl(g.terakhir)} · ketuk untuk detail</div>
+                  <div className="text-xs text-gray-600 mt-0.5 break-words">Outlet: {g.outletList.join(', ')}</div>
+                  {g.nb && <div className="text-xs text-green-700 mt-0.5">✅ Sudah dihubungkan ke {g.nb}</div>}
                 </summary>
+                {g.nskuId && (
+                  <div className="px-3 pb-3">
+                    <button onClick={() => { const k = `nsku:${g.nskuId}`; setKoreksiId(koreksiId === k ? null : k); setKoreksiCari(g.nama); }}
+                      className="text-xs px-3 py-2 rounded-lg border border-green-600 text-green-700 bg-white hover:bg-green-50">
+                      🔗 Barang sudah ada di Data Barang? Hubungkan ke NB
+                    </button>
+                    {koreksiId === `nsku:${g.nskuId}` && (
+                      <div className="mt-2 border border-gray-300 rounded-lg p-2 bg-gray-50">
+                        <input value={koreksiCari} onChange={(e) => setKoreksiCari(e.target.value)} placeholder="Cari nama barang / NB..."
+                          className="w-full border border-gray-300 rounded p-2 text-base sm:text-sm" autoFocus />
+                        <div className="mt-1 max-h-56 overflow-y-auto divide-y bg-white rounded border">
+                          {koreksiHasil.length === 0 ? (
+                            <div className="p-2 text-xs text-gray-500">Ketik minimal 2 huruf</div>
+                          ) : (
+                            koreksiHasil.map((p) => (
+                              <button key={p.id} onClick={() => hubungkanNsku(g.nskuId!, g.nama, p)} className="w-full text-left p-2 text-sm hover:bg-green-50">
+                                {p.nama_barang} <span className="text-xs text-gray-500">· NB {p.nomor_barang || '-'} · stok {p.stok ?? 0}</span>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="divide-y divide-gray-200 border-t border-gray-200">
                   {g.rows.map((r) => (
                     <div key={r.id} className="p-3">

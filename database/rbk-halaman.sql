@@ -90,6 +90,8 @@ GRANT EXECUTE ON FUNCTION public.rbk_tutup_kedaluwarsa() TO authenticated, servi
 --      'kosong'      stok 0 / barang tidak ada lagi di katalog
 --      NULL          permintaan sudah selesai, atau NSKU / belum teridentifikasi
 -- ---------------------------------------------------------------------
+-- CATATAN: versi terbaru rbk_daftar (dengan kolom NSKU) ada di rbk-nsku-master.sql.
+-- Jika file ini dijalankan ulang, jalankan juga rbk-nsku-master.sql sesudahnya.
 DROP FUNCTION IF EXISTS public.rbk_daftar(DATE, DATE);
 CREATE OR REPLACE FUNCTION public.rbk_daftar(p_dari DATE DEFAULT NULL, p_sampai DATE DEFAULT NULL)
 RETURNS TABLE (
