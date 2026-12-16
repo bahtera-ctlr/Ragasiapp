@@ -22,6 +22,7 @@ import { getSalesReport, replaceSalesReport, deleteAllSalesReport } from '@/lib/
 import { getOutlets } from '@/lib/export';
 import { buildInvoiceHistoryRecord } from '@/lib/invoice-history-parse';
 import DaftarHargaTable from '@/app/components/DaftarHargaTable';
+import RbkHapusManager from '@/app/components/RbkHapusManager';
 import DataOutletManager from '@/app/components/DataOutletManager';
 import DataBarangManager from '@/app/components/DataBarangManager';
 import RekapBarangKosong from '@/app/components/RekapBarangKosong';
@@ -216,7 +217,7 @@ export default function AdminSuperDashboard() {
   const [adminInvoiceSearch, setAdminInvoiceSearch] = useState('');
   const [deletingInvoiceId, setDeletingInvoiceId] = useState<string | null>(null);
   const [deletingDeliveryId, setDeletingDeliveryId] = useState<string | null>(null);
-  const [kelolaSub, setKelolaSub] = useState<'invoice' | 'ekspedisi' | 'orders'>('invoice');
+  const [kelolaSub, setKelolaSub] = useState<'invoice' | 'ekspedisi' | 'orders' | 'rbk'>('invoice');
   const [kelolaDateFrom, setKelolaDateFrom] = useState('');
   const [kelolaDateTo, setKelolaDateTo] = useState('');
   const [backingUp, setBackingUp] = useState(false);
@@ -2535,11 +2536,12 @@ export default function AdminSuperDashboard() {
           <p className="text-gray-400 mb-6">Hapus data lama atau data uji dari sistem. Semua aksi memerlukan konfirmasi berlapis.</p>
 
           {/* Sub tab */}
-          <div className="flex gap-2 mb-6">
+          <div className="flex flex-wrap gap-2 mb-6">
             {([
               { key: 'invoice', label: '📄 Invoice' },
               { key: 'ekspedisi', label: '🚚 Ekspedisi' },
               { key: 'orders', label: '📦 Orders' },
+              { key: 'rbk', label: '📋 RBK' },
             ] as const).map((sub) => (
               <button
                 key={sub.key}
@@ -2553,6 +2555,7 @@ export default function AdminSuperDashboard() {
             ))}
           </div>
 
+          {kelolaSub === 'rbk' ? <RbkHapusManager /> : (<>
           {/* Filter bar */}
           <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 mb-4 space-y-3">
             {/* Search + date */}
@@ -2754,6 +2757,7 @@ export default function AdminSuperDashboard() {
               </div>
             )
           )}
+          </>)}
         </div>
       )}
 
