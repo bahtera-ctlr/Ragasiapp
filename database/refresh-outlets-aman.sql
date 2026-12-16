@@ -16,6 +16,9 @@
 --   6. Semua atau tidak sama sekali: kalau ada error, tidak ada yang berubah.
 --
 -- Aman dijalankan ulang. Tidak mengubah data saat file ini dijalankan.
+--
+-- CATATAN: versi terbaru fungsi ini ada di outlet-format-mdo.sql (format MDO).
+-- Kalau file ini dijalankan ulang, jalankan outlet-format-mdo.sql sesudahnya.
 -- =====================================================================
 
 BEGIN;

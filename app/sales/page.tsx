@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { computeDiscountRate } from "@/lib/cluster-discount";
 import NskuPicker from "@/app/components/NskuPicker";
 import { muatNsku, normNsku, type Nsku } from "@/lib/nsku";
+import { limitEfektif } from "@/lib/outlets";
 
 type Outlet = {
   id: string;
@@ -17,6 +18,11 @@ type Outlet = {
   me: string | null;
   nio: string | null;
   due: number | null;
+  status?: string | null;
+  hc?: string | null;
+  rayon?: string | null;
+  top_label?: string | null;
+  list_merah?: number | null;
 };
 
 type Product = {
@@ -1306,7 +1312,11 @@ const productNormCache = useMemo(
             }}
             className="px-3 py-2 hover:bg-blue-100 cursor-pointer"
           >
-            {o.name}
+            <span>{o.name}</span>
+            {o.nio && <span className="ml-2 text-xs text-gray-400">{o.nio}</span>}
+            {o.status === 'OFF' && (
+              <span className="ml-2 text-xs px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-semibold">OFF</span>
+            )}
           </div>
         ))}
         {filteredOutlets.length === 0 && (
@@ -1324,17 +1334,35 @@ const productNormCache = useMemo(
         {/* OUTLET INFO */}
         {selectedOutlet && (
           <div className="bg-blue-50 border border-blue-200 p-4 rounded-lg space-y-1">
-            <div><strong>ME:</strong> {selectedOutlet.me || '-'}</div>
+            {selectedOutlet.status === 'OFF' && (
+              <div className="mb-1 px-2 py-1 rounded bg-red-100 text-red-700 text-sm font-semibold">
+                ⚠️ Outlet berstatus OFF (tidak aktif) di data outlet
+              </div>
+            )}
+            <div><strong>ME:</strong> {selectedOutlet.me || '-'}{selectedOutlet.rayon ? ` · ${selectedOutlet.rayon}` : ''}</div>
             <div><strong>Cluster:</strong> {selectedOutlet.cluster || '-'}</div>
-            <div><strong>TOP:</strong> {selectedOutlet.top_hari || '-'} hari</div>
             <div>
-              <strong>Limit Tersedia:</strong> Rp {((selectedOutlet.limit_rupiah || 0) - (selectedOutlet.current_saldo || 0)).toLocaleString()}
+              <strong>TOP:</strong>{' '}
+              {selectedOutlet.top_label && !/^\d+$/.test(selectedOutlet.top_label)
+                ? selectedOutlet.top_label
+                : `${selectedOutlet.top_hari || '-'} hari`}
+            </div>
+            {selectedOutlet.hc && (
+              <div><strong>HC:</strong> {selectedOutlet.hc}{['A', 'B'].includes(selectedOutlet.hc) ? ' (limit +10%)' : ''}</div>
+            )}
+            <div>
+              <strong>Limit Tersedia:</strong> Rp {(limitEfektif(selectedOutlet.limit_rupiah, selectedOutlet.hc) - (selectedOutlet.current_saldo || 0)).toLocaleString()}
             </div>
             <div>
               <strong>Saldo Piutang:</strong> Rp {(selectedOutlet.current_saldo || 0).toLocaleString()}
             </div>
-            {selectedOutlet.due && (
+            {selectedOutlet.due ? (
               <div><strong>DUE:</strong> {selectedOutlet.due} hari</div>
+            ) : null}
+            {(selectedOutlet.list_merah || 0) > 0 && (
+              <div className="text-red-700 font-semibold">
+                🔴 List merah: Rp {Number(selectedOutlet.list_merah).toLocaleString('id-ID')}
+              </div>
             )}
           </div>
         )}

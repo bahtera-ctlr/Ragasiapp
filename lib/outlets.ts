@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
 
 export interface OutletData {
-  nio?: string;  // Changed from number to string to support format like "16010001-1"
+  nio?: string;  // string agar mendukung format "16010001-1"
   name: string;
   me?: string;
   cluster?: string;
@@ -10,221 +10,163 @@ export interface OutletData {
   top_hari?: number;
   due?: number;
   current_saldo?: number;
+  // Kolom format MDO
+  kecamatan?: string;
+  status?: string;      // ON / OFF
+  rayon?: string;       // RY
+  target?: number;
+  hc?: string;          // Historis Credit A/B/C/D
+  data_kurang?: string;
+  top_label?: string;   // TOP apa adanya: 21 / COD / CBD / G1/28
+  max_u?: number;       // usia faktur tertua
+  list_merah?: number;  // LM
 }
 
 /**
- * Helper function to parse number with Indonesian format support
- * Handles both "1.000,50" (Indonesian) and "1000.50" (English) and "-" or empty
+ * Ubah teks angka jadi number. Mendukung "1.000.000" (ribuan Indonesia),
+ * "1.234,56", "1234.56", "Rp 5.000", "-" / kosong / "#N/A" (= tidak ada).
  */
 export function parseNumber(value: string | number | null | undefined): number | undefined {
-  try {
-    if (value === null || value === undefined || value === '' || value === '-' || value === 'Rp -') {
-      return undefined;
-    }
-    
-    let str = String(value).trim();
-    if (!str || str === '-' || str === '' || str === 'Rp -') {
-      return undefined;
-    }
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  let str = String(value).trim().replace(/^Rp\s*/i, '').replace(/\s+/g, '');
+  if (!str || str === '-' || /^#?N\/?A$/i.test(str)) return undefined;
 
-    // Remove "Rp" prefix and extra spaces
-    str = str.replace(/^Rp\s*/, '').replace(/\s+/g, '').trim();
-    
-    if (!str || str === '-') {
-      return undefined;
-    }
-    
-    let numStr = str;
-    
-    // If has both comma and dot, figure out which is decimal separator
-    if (numStr.includes(',') && numStr.includes('.')) {
-      const lastComma = numStr.lastIndexOf(',');
-      const lastDot = numStr.lastIndexOf('.');
-      if (lastComma > lastDot) {
-        // Comma is decimal separator (Indonesian: 1.234,56)
-        numStr = numStr.substring(0, lastDot).replace(/\./g, '') + numStr.substring(lastDot).replace('.', '').replace(',', '.');
-      } else {
-        // Dot is decimal separator (English: 1,234.56)
-        numStr = numStr.replace(/,/g, '');
-      }
-    } else if (numStr.includes(',')) {
-      // Only has comma
-      const afterComma = numStr.split(',')[1];
-      if (afterComma && afterComma.length <= 2) {
-        // Likely decimal separator
-        numStr = numStr.replace(',', '.');
-      } else {
-        // Likely thousands separator
-        numStr = numStr.replace(/,/g, '');
-      }
-    }
-    
-    const parsed = parseFloat(numStr);
-    return isNaN(parsed) ? undefined : parsed;
-  } catch {
-    return undefined;
+  // Hanya titik pemisah ribuan: 93.005.813 / 204.250 / -1.500
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(str)) str = str.replace(/\./g, '');
+  else if (str.includes(',') && str.includes('.')) {
+    str = str.lastIndexOf(',') > str.lastIndexOf('.')
+      ? str.replace(/\./g, '').replace(',', '.')   // 1.234,56
+      : str.replace(/,/g, '');                      // 1,234.56
+  } else if (str.includes(',')) {
+    const after = str.split(',')[1];
+    str = after && after.length <= 2 ? str.replace(',', '.') : str.replace(/,/g, '');
   }
+  const n = parseFloat(str);
+  return Number.isNaN(n) ? undefined : n;
+}
+
+/** Teks sel: kosong, "-", "N/A", "#N/A" dianggap tidak ada */
+function teksSel(v: string | undefined): string | undefined {
+  if (v === undefined) return undefined;
+  const t = v.trim().replace(/,+$/, '').trim();
+  if (!t || t === '-' || /^#?N\/?A$/i.test(t)) return undefined;
+  return t;
+}
+
+/** Pecah satu baris CSV, menghormati tanda kutip */
+function pecahBaris(line: string, delimiter: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let kutip = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (kutip && line[i + 1] === '"') { cur += '"'; i++; }
+      else kutip = !kutip;
+    } else if (ch === delimiter && !kutip) {
+      out.push(cur.trim());
+      cur = '';
+    } else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
 }
 
 /**
- * Parse CSV data untuk outlet dengan auto-detect delimiter
+ * Parse CSV Data Outlet.
+ * Format utama (MDO, pemisah titik koma):
+ *   Kecamatan;No Outlet;Nama Outlet;ME;Status;RY;Cluster;Kelompok;Target;
+ *   LIMIT;TOP;HC;Data Kurang;SALDO;MAX.U;MAX.D;LM
+ * Format lama (NIO;NAMA OUTLET;ME;CLUSTER;KELOMPOK;LIMIT;TOP;DUE;SALDO) tetap bisa.
  */
 export function parseOutletCSV(csvContent: string): OutletData[] {
-  const lines = csvContent.split('\n').map(line => line.trim()).filter(line => line.length > 0);
-  
-  if (lines.length < 2) {
-    throw new Error('File CSV minimal harus punya header dan 1 baris data');
+  const lines = csvContent.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) throw new Error('File CSV minimal harus punya header dan 1 baris data');
+
+  const first = lines[0];
+  const delimiter = first.includes(';') ? ';' : first.includes('\t') ? '\t' : ',';
+  const header = pecahBaris(first, delimiter).map((h) => h.toLowerCase().replace(/\s+/g, ' ').trim());
+
+  // Cari kolom: nama persis dulu, lalu pola
+  const kolom = (persis: string[], pola?: RegExp) => {
+    let i = header.findIndex((h) => persis.includes(h));
+    if (i === -1 && pola) i = header.findIndex((h) => pola.test(h));
+    return i;
+  };
+
+  const idx = {
+    nio: kolom(['no outlet', 'nio', 'no. outlet', 'nomor outlet'], /^nio|no\.? ?outlet|nomor identifikasi/),
+    name: kolom(['nama outlet', 'nama', 'outlet'], /nama outlet/),
+    me: kolom(['me', 'marketing executive']),
+    cluster: kolom(['cluster']),
+    kelompok: kolom(['kelompok', 'unit usaha', 'jenis usaha']),
+    limit: kolom(['limit', 'limit rupiah', 'limit_rupiah', 'plafon', 'credit limit']),
+    top: kolom(['top', 'tempo']),
+    due: kolom(['max.d', 'max d', 'due', 'jatuh tempo']),
+    saldo: kolom(['saldo', 'current saldo', 'current_saldo', 'balance']),
+    kecamatan: kolom(['kecamatan', 'wilayah']),
+    status: kolom(['status']),
+    rayon: kolom(['ry', 'rayon']),
+    target: kolom(['target']),
+    hc: kolom(['hc', 'historis credit']),
+    dataKurang: kolom(['data kurang']),
+    maxU: kolom(['max.u', 'max u']),
+    lm: kolom(['lm', 'list merah']),
+  };
+
+  if (idx.name === -1) {
+    throw new Error(`Kolom "Nama Outlet" tidak ditemukan. Header terbaca: ${header.join(', ')}`);
+  }
+  if (idx.nio === -1) {
+    throw new Error(`Kolom "No Outlet" tidak ditemukan. Header terbaca: ${header.join(', ')}`);
   }
 
-  // Auto-detect delimiter: comma, semicolon, or tab
-  let delimiter = ',';
-  const firstLine = lines[0];
-  
-  if (firstLine.includes(';') && !firstLine.includes(',')) {
-    delimiter = ';';
-  } else if (firstLine.includes('\t')) {
-    delimiter = '\t';
-  }
-
-  console.log(`🔍 Detected delimiter: "${delimiter}"`);
-  console.log(`📄 First line: ${firstLine}`);
-
-  const header = lines[0].split(delimiter).map(h => h.trim().toLowerCase());
-  
-  console.log(`📋 Header columns: ${header.join(' | ')}`);
-  console.log(`📋 Header FULL array:`, header.map((h, i) => `[${i}]: "${h}"`).join(', '));
-  
-  // Find column indices dengan fleksibilitas naming
-  const nioIdx = header.findIndex(h => {
-    const cleanH = h.replace(/\s+/g, ' ').trim(); // Normalize spaces
-    return h.includes('nio') 
-      || h.includes('nomor identifikasi') 
-      || h === 'no identifikasi'
-      || cleanH === 'no outlet'  // Exact match after normalization
-      || h.includes('no outlet')  // Substring match
-      || (h.startsWith('no') && h.includes('outlet'))
-      || h === 'no'  // Just "no" could be outlet number
-  });
-  
-  console.log(`🎯 NIO column index: ${nioIdx}, value: "${nioIdx >= 0 ? header[nioIdx] : 'NOT FOUND'}"`);
-  
-  const nameIdx = header.findIndex(h => 
-    h.includes('nama outlet') || h === 'nama' || h === 'outlet'
-  );
-  const meIdx = header.findIndex(h => 
-    h.includes('me') || h.includes('marketing executive')
-  );
-  const clusterIdx = header.findIndex(h => 
-    h.includes('cluster') || h.includes('divisi')
-  );
-  const kelompokIdx = header.findIndex(h => 
-    h.includes('kelompok') || h.includes('unit usaha') || h === 'divisi'
-  );
-  const limitIdx = header.findIndex(h => {
-    const clean = h.replace(/\s+/g, ' ').toLowerCase();
-    return h.includes('limit') || h.includes('plafon') || h.includes('credit limit') 
-      || h.includes('credit') || h === 'limit rupiah' || h.includes('limit_rupiah')
-      || h.includes('limit rp') || clean.includes('limit') || /limit|plafon|credit/.test(clean);
-  });
-  const topIdx = header.findIndex(h => {
-    const clean = h.replace(/\s+/g, ' ').toLowerCase();
-    return h.includes('top') || h.includes('tempo') || h.includes('hari pembayaran') 
-      || h.includes('tempo pembayaran') || h.includes('payment term')
-      || h === 'top' || h === 'tempo' || clean.includes('hari') || /top|tempo|hari/.test(clean);
-  });
-  const dueIdx = header.findIndex(h => {
-    const clean = h.replace(/\s+/g, ' ').toLowerCase();
-    return h.includes('due') || h.includes('jatuh tempo') || h.includes('due date') || h.includes('due hari')
-      || h === 'due' || /due|jatuh tempo|tempo jatuh/.test(clean);
-  });
-  const saldoIdx = header.findIndex(h => {
-    const clean = h.replace(/\s+/g, ' ').toLowerCase();
-    return h.includes('saldo') || h.includes('current saldo') || h.includes('sisa saldo')
-      || h.includes('balance') || h === 'current_saldo' || h.includes('saldo saat ini')
-      || h === 'saldo' || h === 'balance' || clean.includes('saldo') || /saldo|balance/.test(clean);
-  });
-
-  console.log(`📍 Column indices: NIO=${nioIdx}, Name=${nameIdx}, ME=${meIdx}, Cluster=${clusterIdx}, Kelompok=${kelompokIdx}, Limit=${limitIdx}, TOP=${topIdx}, DUE=${dueIdx}, Saldo=${saldoIdx}`);
-  
-  // Warn if critical columns not found
-  if (limitIdx === -1) {
-    console.warn(`⚠️ LIMIT/CREDIT column tidak ditemukan! Coba cek nama kolom di CSV.`);
-    console.warn(`📋 Available columns: ${header.join(' | ')}`);
-    console.warn(`💡 Column names should contain: 'limit', 'plafon', 'credit limit', 'credit', atau 'limit rupiah'`);
-  }
-  if (dueIdx === -1) {
-    console.warn(`⚠️ DUE column tidak ditemukan. Jika tidak ada, field DUE akan kosong.`);
-  }
-  if (saldoIdx === -1) {
-    console.warn(`⚠️ Saldo/Balance column tidak ditemukan. Available: ${header.join(', ')}`);
-  }
-
-  if (nameIdx === -1) {
-    throw new Error(`Kolom "Nama Outlet" tidak ditemukan dalam CSV. Header yang terdeteksi: ${header.join(', ')}`);
-  }
-
-  // Warning if NIO not found
-  if (nioIdx === -1) {
-    console.warn(`⚠️ NIO column tidak ditemukan! Available columns: ${header.join(', ')}`);
-  }
+  const sel = (cells: string[], i: number) => (i === -1 ? undefined : teksSel(cells[i]));
+  const bulat = (cells: string[], i: number) => {
+    const t = sel(cells, i);
+    if (t === undefined || !/^-?\d+$/.test(t)) return undefined;
+    return parseInt(t, 10);
+  };
 
   const outlets: OutletData[] = [];
-
   for (let i = 1; i < lines.length; i++) {
-    const cells = lines[i].split(delimiter).map(cell => cell.trim());
-    
-    // Skip empty rows
-    if (cells.every(cell => !cell)) continue;
+    const cells = pecahBaris(lines[i], delimiter);
+    if (cells.every((c) => !c)) continue;
 
-    if (i <= 3) {
-      console.log(`Row ${i}: ${cells.slice(0, 8).join(' | ')}`);
-      if (nioIdx !== -1) {
-        console.log(`  → NIO value: "${cells[nioIdx]}" → parsed: ${parseNumber(cells[nioIdx])}`);
-      }
-      if (limitIdx !== -1) {
-        console.log(`  → LIMIT value: "${cells[limitIdx]}" → parsed: ${parseNumber(cells[limitIdx])}`);
-      }
-      if (saldoIdx !== -1) {
-        console.log(`  → SALDO value: "${cells[saldoIdx]}" → parsed: ${parseNumber(cells[saldoIdx])}`);
-      }
-    }
-
-    const nioValue = nioIdx !== -1 && cells[nioIdx] ? cells[nioIdx].trim() : undefined;
-    
-    const dueValue = dueIdx !== -1 && cells[dueIdx] ? parseInt(cells[dueIdx].replace(/\D/g, ''), 10) : undefined;
-    const outlet: OutletData = {
-      nio: nioValue,  // Store as string to support "16010001-1" format
-      name: nameIdx !== -1 && cells[nameIdx] ? cells[nameIdx] : `Outlet ${i}`,
-      me: meIdx !== -1 && cells[meIdx] ? cells[meIdx] : undefined,
-      cluster: clusterIdx !== -1 && cells[clusterIdx] ? cells[clusterIdx].toUpperCase() : undefined,
-      kelompok: kelompokIdx !== -1 && cells[kelompokIdx] ? cells[kelompokIdx] : undefined,
-      // For limit_rupiah: parse if available, allow 0
-      limit_rupiah: limitIdx !== -1 && cells[limitIdx] ? parseNumber(cells[limitIdx]) : undefined,
-      top_hari: topIdx !== -1 && cells[topIdx] ? (parseInt(cells[topIdx]) || undefined) : undefined,
-      due: !Number.isNaN(dueValue) ? dueValue : undefined,
-      // For current_saldo: parse if available, allow 0
-      current_saldo: saldoIdx !== -1 && cells[saldoIdx] ? parseNumber(cells[saldoIdx]) : undefined,
-    };
-
-    outlets.push(outlet);
+    const topRaw = sel(cells, idx.top);
+    const status = sel(cells, idx.status)?.toUpperCase();
+    outlets.push({
+      nio: sel(cells, idx.nio),
+      name: sel(cells, idx.name) || `Outlet ${i}`,
+      me: sel(cells, idx.me)?.toUpperCase(),
+      cluster: sel(cells, idx.cluster)?.toUpperCase(),
+      kelompok: sel(cells, idx.kelompok),
+      limit_rupiah: parseNumber(sel(cells, idx.limit)),
+      top_hari: topRaw && /^\d+$/.test(topRaw) ? parseInt(topRaw, 10) : undefined,
+      top_label: topRaw,
+      due: bulat(cells, idx.due),
+      current_saldo: parseNumber(sel(cells, idx.saldo)),
+      kecamatan: sel(cells, idx.kecamatan),
+      status: status === 'ON' || status === 'OFF' ? status : undefined,
+      rayon: sel(cells, idx.rayon)?.toUpperCase(),
+      target: parseNumber(sel(cells, idx.target)),
+      hc: sel(cells, idx.hc)?.toUpperCase(),
+      data_kurang: sel(cells, idx.dataKurang),
+      max_u: bulat(cells, idx.maxU),
+      list_merah: parseNumber(sel(cells, idx.lm)),
+    });
   }
 
-  if (outlets.length === 0) {
-    throw new Error('Tidak ada data outlet dari CSV');
-  }
-
-  console.log(`✅ Parsed ${outlets.length} outlets successfully`);
-  console.log(`📊 Sample data (first 3):`, outlets.slice(0, 3).map(o => ({ 
-    nio: o.nio, 
-    name: o.name, 
-    me: o.me, 
-    limit: o.limit_rupiah, 
-    top: o.top_hari,
-    due: o.due,
-    saldo: o.current_saldo 
-  })));
-
+  if (outlets.length === 0) throw new Error('Tidak ada data outlet dari CSV');
   return outlets;
+}
+
+/** Limit efektif: +10% bila HC = A atau B */
+export function limitEfektif(limit: number | null | undefined, hc: string | null | undefined): number {
+  const l = Number(limit) || 0;
+  const h = (hc || '').toUpperCase().trim();
+  return h === 'A' || h === 'B' ? Math.round(l * 1.1) : l;
 }
 
 /**
@@ -273,6 +215,15 @@ export async function uploadOutletData(csvContent: string) {
       current_saldo: outlet.current_saldo,
       top_hari: outlet.top_hari,
       due: outlet.due,
+      kecamatan: outlet.kecamatan,
+      status: outlet.status,
+      rayon: outlet.rayon,
+      target: outlet.target,
+      hc: outlet.hc,
+      data_kurang: outlet.data_kurang,
+      top_label: outlet.top_label,
+      max_u: outlet.max_u,
+      list_merah: outlet.list_merah,
     }));
 
     console.log(`📤 Sample data to send to RPC (first 3):`, jsonData.slice(0, 3));
