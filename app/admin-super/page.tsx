@@ -22,6 +22,7 @@ import { getSalesReport, replaceSalesReport, deleteAllSalesReport } from '@/lib/
 import { getOutlets } from '@/lib/export';
 import { buildInvoiceHistoryRecord } from '@/lib/invoice-history-parse';
 import DaftarHargaTable from '@/app/components/DaftarHargaTable';
+import DataOutletManager from '@/app/components/DataOutletManager';
 import DataBarangManager from '@/app/components/DataBarangManager';
 import RekapBarangKosong from '@/app/components/RekapBarangKosong';
 
@@ -206,7 +207,7 @@ export default function AdminSuperDashboard() {
   }, []);
 
   // Tab state
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'pengajuan-diskon' | 'historis-pengambilan' | 'report-sales' | 'akses-halaman' | 'kelola-data' | 'daftar-harga' | 'data-barang' | 'barang-kosong'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'pengajuan-diskon' | 'historis-pengambilan' | 'report-sales' | 'akses-halaman' | 'kelola-data' | 'daftar-harga' | 'data-outlet' | 'data-barang' | 'barang-kosong'>('dashboard');
 
   // Kelola Data states
   type AdminInvoice = { id: string; outlet_id: string; outlet?: { name?: string; NIO?: string } | null; amount: number; status: string; faktur_status?: string; faktur_number?: string; shipment_status?: string; delivery_status?: string; created_at: string };
@@ -1484,6 +1485,7 @@ export default function AdminSuperDashboard() {
             { key: 'pengajuan-diskon',       label: 'Diskon',          icon: '💰', color: 'blue'   },
             { key: 'historis-pengambilan',   label: 'Historis',        icon: '🗂️', color: 'blue'   },
             { key: 'daftar-harga',           label: 'Daftar Harga',    icon: '💵', color: 'green'  },
+            { key: 'data-outlet',            label: 'Data Outlet',     icon: '🏪', color: 'green'  },
             { key: 'data-barang',            label: 'Data Barang',     icon: '📦', color: 'green'  },
             { key: 'barang-kosong',          label: 'Barang Kosong',   icon: '📋', color: 'green'  },
             { key: 'report-sales',           label: 'Report Sales',    icon: '📈', color: 'green'  },
@@ -2308,6 +2310,12 @@ export default function AdminSuperDashboard() {
       )}
 
       {/* DATA BARANG TAB */}
+      {activeTab === 'data-outlet' && (
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8">
+          <DataOutletManager />
+        </div>
+      )}
+
       {activeTab === 'data-barang' && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <DataBarangManager />

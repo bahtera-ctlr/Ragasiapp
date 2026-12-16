@@ -301,10 +301,11 @@ export async function uploadOutletData(csvContent: string) {
 
     console.log(`✅ Successfully refreshed outlets: ${result.count_inserted} inserted`);
     
-    return { 
-      success: true, 
+    return {
+      success: true,
       count: result.count_inserted,
-      data: null 
+      message: String(result.message || `${result.count_inserted} outlet`),
+      data: null
     };
   } catch (error) {
     console.error('Upload error:', error);

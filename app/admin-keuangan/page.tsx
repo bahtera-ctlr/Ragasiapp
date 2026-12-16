@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { logOut } from '@/lib/auth';
-import { getOutlets, exportOutletsToCSV } from '@/lib/export';
-import { uploadOutletData } from '@/lib/outlets';
 import { getInvoices, releaseInvoice, rejectInvoice } from '@/lib/orders';
 import { getEmployees, createEmployee, updateEmployee, deleteEmployee, Employee } from '@/lib/employees';
 import { getReleasedInvoicesReport, calculateGroupedSum, exportInvoicesToCSV, downloadCSV, ReleasedInvoiceReport } from '@/lib/invoice-report';
@@ -39,11 +37,9 @@ export default function AdminKeuanganDashboard() {
   const { user, userProfile, loading } = useAuth();
   const { hasAccess } = useRoleCheck(['admin_keuangan', 'super_admin']);
 
-  const [outlets, setOutlets] = useState<Record<string, unknown>[]>([]);
   const [invoices, setInvoices] = useState<KeuanganInvoice[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [tab, setTab] = useState<'outlets' | 'outlet-import' | 'invoices' | 'daftar-karyawan' | 'laporan-penjualan' | 'cek-faktur'>('outlets');
-  const [isExporting, setIsExporting] = useState(false);
+  const [tab, setTab] = useState<'invoices' | 'daftar-karyawan' | 'laporan-penjualan' | 'cek-faktur'>('invoices');
   const [isLoading, setIsLoading] = useState(true);
   const [releaseLoading, setReleaseLoading] = useState(false);
   const [releaseSuccess, setReleaseSuccess] = useState<string | null>(null);
@@ -56,13 +52,7 @@ export default function AdminKeuanganDashboard() {
   const [totalSum, setTotalSum] = useState(0);
   
   // Search states
-  const [outletSearchQuery, setOutletSearchQuery] = useState('');
   const [invoiceSearchQuery, setInvoiceSearchQuery] = useState('');
-  
-  // Outlet import states
-  const [outletUploading, setOutletUploading] = useState(false);
-  const [outletUploadError, setOutletUploadError] = useState<string | null>(null);
-  const [outletUploadSuccess, setOutletUploadSuccess] = useState<string | null>(null);
   
   // Modal state
   const [showDecisionModal, setShowDecisionModal] = useState(false);
@@ -135,14 +125,7 @@ export default function AdminKeuanganDashboard() {
   const fetchData = useCallback(async () => {
     setIsLoading(true);
     try {
-      if (tab === 'outlets') {
-        const result = await getOutlets();
-        if (result.error) {
-          console.error(result.error);
-        } else {
-          setOutlets(result.data || []);
-        }
-      } else if (tab === 'daftar-karyawan') {
+      if (tab === 'daftar-karyawan') {
         await fetchEmployees();
       } else if (tab === 'laporan-penjualan') {
         await fetchReleasedInvoicesReport();
@@ -214,48 +197,6 @@ export default function AdminKeuanganDashboard() {
       </div>
     );
   }
-
-  const handleExportOutlets = async () => {
-    setIsExporting(true);
-    try {
-      exportOutletsToCSV(outlets as Parameters<typeof exportOutletsToCSV>[0]);
-      alert('File outlet berhasil diunduh!');
-    } catch (error) {
-      console.error('Export error:', error);
-      alert('Gagal export file');
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
-  const handleOutletFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    setOutletUploading(true);
-    setOutletUploadError(null);
-    setOutletUploadSuccess(null);
-
-    try {
-      const text = await file.text();
-      const result = await uploadOutletData(text);
-      
-      setOutletUploadSuccess(`✓ Berhasil upload ${result.count} outlet!`);
-      
-      // Refresh data
-      setTimeout(() => {
-        fetchData();
-      }, 500);
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      setOutletUploadError(errorMsg);
-      console.error('Upload error:', error);
-    } finally {
-      setOutletUploading(false);
-      // Reset file input
-      event.target.value = '';
-    }
-  };
 
   const handleReleaseInvoice = async (invoiceId: string) => {
     if (!user) return;
@@ -490,19 +431,6 @@ Generated: ${new Date().toLocaleString('id-ID')}
     URL.revokeObjectURL(url);
   };
 
-  // Filter outlets based on search query
-  const filteredOutlets = outlets.filter(outlet => {
-    const query = outletSearchQuery.toLowerCase().trim();
-    if (!query) return true;
-    
-    return (
-      (String(outlet.nio || '').toLowerCase().includes(query)) ||
-      (String(outlet.name || '').toLowerCase().includes(query)) ||
-      (String(outlet.cluster || '').toLowerCase().includes(query)) ||
-      (String(outlet.me || '').toLowerCase().includes(query))
-    );
-  });
-
   // Filter invoices based on search query
   const filteredInvoices = invoices.filter(invoice => {
     const query = invoiceSearchQuery.toLowerCase().trim();
@@ -539,7 +467,7 @@ Generated: ${new Date().toLocaleString('id-ID')}
         <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
           <div>
             <h1 className="text-2xl font-bold">Admin Keuangan</h1>
-            <p className="text-gray-400 text-sm">Manajemen Outlet & Invoice</p>
+            <p className="text-gray-400 text-sm">Manajemen Invoice & Piutang</p>
           </div>
           <div className="flex items-center gap-3">
             {userProfile?.role === 'super_admin' && (
@@ -572,37 +500,7 @@ Generated: ${new Date().toLocaleString('id-ID')}
         <div className="flex gap-4 mb-8">
           <button
             onClick={() => {
-              setTab('outlets');
-              setOutletSearchQuery('');
-              setInvoiceSearchQuery('');
-              fetchData();
-            }}
-            className={`py-2 px-4 rounded-lg font-medium transition-colors ${
-              tab === 'outlets'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            Data Outlet
-          </button>
-          <button
-            onClick={() => {
-              setTab('outlet-import');
-              setOutletSearchQuery('');
-              setInvoiceSearchQuery('');
-            }}
-            className={`py-2 px-4 rounded-lg font-medium transition-colors ${
-              tab === 'outlet-import'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            📥 Import Outlet
-          </button>
-          <button
-            onClick={() => {
               setTab('daftar-karyawan');
-              setOutletSearchQuery('');
               setInvoiceSearchQuery('');
               fetchData();
             }}
@@ -617,7 +515,6 @@ Generated: ${new Date().toLocaleString('id-ID')}
           <button
             onClick={() => {
               setTab('invoices');
-              setOutletSearchQuery('');
               setInvoiceSearchQuery('');
               fetchData();
             }}
@@ -632,7 +529,6 @@ Generated: ${new Date().toLocaleString('id-ID')}
           <button
             onClick={() => {
               setTab('laporan-penjualan');
-              setOutletSearchQuery('');
               setInvoiceSearchQuery('');
               fetchData();
             }}
@@ -647,7 +543,6 @@ Generated: ${new Date().toLocaleString('id-ID')}
           <button
             onClick={() => {
               setTab('cek-faktur');
-              setOutletSearchQuery('');
               setInvoiceSearchQuery('');
             }}
             className={`py-2 px-4 rounded-lg font-medium transition-colors ${
@@ -668,139 +563,6 @@ Generated: ${new Date().toLocaleString('id-ID')}
               subtitle="Upload & kelola data usia faktur piutang seluruh outlet"
             />
             <InvoiceAgingTable canUpload={true} />
-          </div>
-        )}
-
-        {/* Outlets Tab */}
-        {tab === 'outlets' && (
-          <div>
-            <PageHeader
-              title="Data Outlet"
-              subtitle={`Total: ${outlets.length} outlet${outletSearchQuery ? ` (${filteredOutlets.length} hasil pencarian)` : ''}`}
-            >
-              <button
-                onClick={handleExportOutlets}
-                disabled={isExporting || outlets.length === 0}
-                className="bg-green-600 hover:bg-green-700 disabled:bg-gray-600 text-white font-medium py-2 px-4 rounded-lg transition-colors flex items-center gap-2"
-              >
-                {isExporting ? 'Exporting...' : '📥 Export CSV'}
-              </button>
-            </PageHeader>
-
-            {/* Search Bar */}
-            <div className="mb-6">
-              <input
-                type="text"
-                placeholder="🔍 Cari berdasarkan NIO, Nama Outlet, Cluster, atau ME..."
-                value={outletSearchQuery}
-                onChange={(e) => setOutletSearchQuery(e.target.value)}
-                className="w-full px-4 py-3 bg-gray-800 border border-gray-700 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 transition-colors"
-              />
-            </div>
-
-            {isLoading ? (
-              <div className="text-center py-8 text-gray-400">Loading...</div>
-            ) : outlets.length === 0 ? (
-              <div className="text-center py-8 text-gray-400">Tidak ada data outlet</div>
-            ) : filteredOutlets.length === 0 ? (
-              <div className="text-center py-8 text-gray-400">Tidak ada outlet yang cocok dengan pencarian</div>
-            ) : (
-              <div className="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full">
-                    <thead>
-                      <tr className="bg-gray-800 border-b border-gray-700">
-                        <th className="px-6 py-3 text-left text-sm font-medium">NIO</th>
-                        <th className="px-6 py-3 text-left text-sm font-medium">Nama</th>
-                        <th className="px-6 py-3 text-left text-sm font-medium">Cluster</th>
-                        <th className="px-6 py-3 text-left text-sm font-medium">Tempo</th>
-                        <th className="px-6 py-3 text-left text-sm font-medium">DUE</th>
-                        <th className="px-6 py-3 text-left text-sm font-medium">Credit Limit</th>
-                        <th className="px-6 py-3 text-left text-sm font-medium">Saldo</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredOutlets.map((outlet) => (
-                        <tr key={String(outlet.id)} className="border-b border-gray-700 hover:bg-gray-800">
-                          <td className="px-6 py-4 text-sm font-mono">{outlet.nio ? String(outlet.nio) : '-'}</td>
-                          <td className="px-6 py-4 text-sm">{outlet.name ? String(outlet.name) : '-'}</td>
-                          <td className="px-6 py-4 text-sm">{outlet.cluster ? String(outlet.cluster) : '-'}</td>
-                          <td className="px-6 py-4 text-sm">{outlet.top_hari ? String(outlet.top_hari) : '-'} hari</td>
-                          <td className="px-6 py-4 text-sm">{outlet.due != null ? `${String(outlet.due)} hari` : '-'}</td>
-                          <td className="px-6 py-4 text-sm">Rp {Number(outlet.limit_rupiah || 0).toLocaleString('id-ID') || '-'}</td>
-                          <td className="px-6 py-4 text-sm">Rp {Number(outlet.current_saldo || 0).toLocaleString('id-ID') || '-'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Outlet Import Tab */}
-        {tab === 'outlet-import' && (
-          <div>
-            <PageHeader
-              title="Import Data Outlet"
-              subtitle="Upload file CSV untuk update data outlet"
-            />
-
-            {/* Upload Section */}
-            <div className="bg-gray-900 border-2 border-dashed border-gray-700 rounded-lg p-8 mb-6">
-              <div className="text-center">
-                <p className="text-lg font-semibold mb-4">Upload Data Outlet</p>
-                <p className="text-sm text-gray-400 mb-6">
-                    Format CSV: NIO, NAMA OUTLET, ME, CLUSTER, KELOMPOK, LIMIT, TOP, DUE, SALDO<br/>
-                    <span className="text-xs text-gray-500 mt-2 block">
-                      NIO = Nomor Identifikasi Outlet (wajib unik)<br/>
-                      LIMIT = Limit dalam rupiah (contoh: 1000000 atau 1.000.000)<br/>
-                      TOP = Tempo pembayaran dalam hari (contoh: 30)<br/>
-                      DUE = DUE dalam hari (contoh: 30)<br/>
-                  </span>
-                  <span className="text-xs text-yellow-500 mt-3 block">⚠️ Data lama akan otomatis dihapus saat upload data baru</span>
-                </p>
-                
-                <label className="inline-block">
-                  <input
-                    type="file"
-                    accept=".csv,.txt"
-                    onChange={handleOutletFileUpload}
-                    disabled={outletUploading}
-                    className="hidden"
-                  />
-                  <span className={`inline-block px-6 py-3 rounded font-semibold cursor-pointer transition-colors ${
-                    outletUploading
-                      ? 'bg-gray-600 text-gray-400 cursor-not-allowed'
-                      : 'bg-blue-600 hover:bg-blue-700 text-white'
-                  }`}>
-                    {outletUploading ? '⏳ Uploading...' : '📤 Pilih File CSV'}
-                  </span>
-                </label>
-              </div>
-            </div>
-
-            {outletUploadError && (
-              <div className="bg-red-900 border border-red-700 text-red-200 px-4 py-3 rounded mb-4 text-sm">
-                {outletUploadError}
-              </div>
-            )}
-
-            {outletUploadSuccess && (
-              <div className="bg-green-900 border border-green-700 text-green-200 px-4 py-3 rounded mb-4 text-sm">
-                {outletUploadSuccess}
-              </div>
-            )}
-
-            {/* Current Outlets Info */}
-            <div className="bg-gray-900 rounded-lg border border-gray-800 p-6">
-              <h3 className="text-lg font-semibold mb-4">Status Outlets Saat Ini</h3>
-              <p className="text-gray-400">Total outlet: <span className="text-white font-bold">{outlets.length}</span></p>
-              <p className="text-xs text-gray-500 mt-4">
-                ℹ️ Setelah upload CSV, refresh halaman atau klik tab lain untuk melihat data outlet terbaru.
-              </p>
-            </div>
           </div>
         )}
 
