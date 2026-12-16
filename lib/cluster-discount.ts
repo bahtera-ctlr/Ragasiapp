@@ -38,8 +38,8 @@ export function isStripPurchase(info?: PurchaseUnitInfo): boolean {
  * Urutan aturan:
  *   1. GOL CG 30% / ED 50% (semua cluster, termasuk pembelian stripan)
  *   2. Pembelian stripan (STR/BLS, qty < ISI 1 box) → 7,5%
- *   3. TP → F1 25%, F2 22,5%, F3 20%, F4 15%
- *   4. Skema cluster C1/C2/C3 (bonus +2,5% jika nilai pembelian barang ≥ Rp 333.000)
+ *   3. Skema cluster (barang TP juga mengikuti skema cluster outlet, tanpa diskon khusus)
+ *   Skema cluster C1/C2/C3 (bonus +2,5% jika nilai pembelian barang ≥ Rp 333.000)
  */
 export function computeDiscountRate(
   cluster: string | null,
@@ -58,14 +58,8 @@ export function computeDiscountRate(
   // ===== PEMBELIAN STRIPAN (kurang dari 1 box) =====
   if (isStripPurchase(unit)) return STRIP_DISCOUNT;
 
-  // ===== RULE TP: override semua cluster =====
-  if (proU === 'TP') {
-    if (golU === 'F1') return 25;
-    if (golU === 'F2') return 22.5;
-    if (golU === 'F3') return 20;
-    if (golU === 'F4') return 15;
-    return 0;
-  }
+  // Barang TP tidak lagi punya diskon khusus: mengikuti skema cluster outlet di bawah.
+  void proU;
 
   // ===== CLUSTER 1 =====
   if (cluster === 'C1') {
@@ -133,10 +127,10 @@ export function getClusterTerms(cluster: ClusterCode): ClusterTerms {
   });
 
   const general = [
-    'Pembelian stripan (barang satuan STR/BLS dibeli kurang dari 1 box): diskon 7,5% (menggantikan skema cluster & TP).',
+    'Pembelian stripan (barang satuan STR/BLS dibeli kurang dari 1 box): diskon 7,5% (menggantikan skema cluster).',
     'Golongan CG: diskon flat 30% (berlaku di semua cluster).',
     'Golongan ED: diskon flat 50% (berlaku di semua cluster).',
-    'Program TP: F1 25%, F2 22,5%, F3 20%, F4 15% (menggantikan skema cluster).',
+    'Barang TP: diskon mengikuti skema cluster outlet (sama seperti barang lain).',
   ];
 
   return { extra, general };
