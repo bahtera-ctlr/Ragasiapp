@@ -236,6 +236,55 @@ export default function RekapBarangKosong() {
         a.rows.filter((r) => r.status === 'menunggu' && r.ketersediaan === 'ready').length);
   }, [filtered]);
 
+  // Salin per outlet: barang yang sudah ready untuk tiap outlet (dari daftar follow-up yang tersaring)
+  const readyPerOutlet = useMemo(() => {
+    const map = new Map<string, { nama: string; nio: string | null; items: Map<string, RbkRow> }>();
+    for (const g of followUp) {
+      for (const r of g.rows) {
+        if (r.ketersediaan !== 'ready') continue;
+        const key = r.outlet_nio || r.outlet_name || '-';
+        const o = map.get(key) ?? { nama: r.outlet_name || '-', nio: r.outlet_nio, items: new Map() };
+        if (!o.items.has(g.nb)) o.items.set(g.nb, r);
+        map.set(key, o);
+      }
+    }
+    return Array.from(map.values())
+      .map((o) => ({ ...o, items: Array.from(o.items.values()).sort((a, b) => namaBarang(a).localeCompare(namaBarang(b))) }))
+      .sort((a, b) => a.nama.localeCompare(b.nama));
+  }, [followUp]);
+
+  // Harga terkini (HJR) dari Data Barang untuk barang yang ready
+  const [hargaMap, setHargaMap] = useState<Record<string, { hjr: number | null; satuan: string | null }>>({});
+  useEffect(() => {
+    const ids = Array.from(new Set(readyPerOutlet.flatMap((o) => o.items.map((r) => r.product_id)).filter(Boolean) as string[]))
+      .filter((id) => !(id in hargaMap));
+    if (ids.length === 0) return;
+    (async () => {
+      const baru: Record<string, { hjr: number | null; satuan: string | null }> = {};
+      for (const id of ids) baru[id] = { hjr: null, satuan: null };
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data } = await supabase.from('products').select('id,harga_jual_ragasi,satuan').in('id', ids.slice(i, i + 200));
+        for (const p of data ?? []) baru[p.id] = { hjr: p.harga_jual_ragasi != null ? Number(p.harga_jual_ragasi) : null, satuan: p.satuan };
+      }
+      setHargaMap((prev) => ({ ...prev, ...baru }));
+    })();
+  }, [readyPerOutlet, hargaMap]);
+
+  function teksHarga(r: RbkRow) {
+    const h = r.product_id ? hargaMap[r.product_id] : undefined;
+    if (!h || !h.hjr) return '';
+    return ` — Rp ${h.hjr.toLocaleString('id-ID')}${h.satuan ? `/${h.satuan}` : ''}`;
+  }
+
+  function salinOutlet(o: (typeof readyPerOutlet)[number]) {
+    const lines = o.items.map((r, i) => `${i + 1}. ${namaBarang(r)}${teksHarga(r)}`);
+    const text = `Halo ${o.nama} 🙏\nBarang yang sebelumnya kosong, sekarang sudah *READY*:\n${lines.join('\n')}\n\nSilakan dipesan kembali ya. Terima kasih 🙏`;
+    navigator.clipboard.writeText(text).then(
+      () => setNotice(`Daftar barang ready untuk ${o.nama} disalin`),
+      () => setNotice('Gagal menyalin')
+    );
+  }
+
   // Usulan pengadaan NSKU: dikelompokkan per NSKU tetap (semua status dalam periode),
   // termasuk permintaan yang NSKU-nya sudah dihubungkan ke NB.
   const nskuGroups = useMemo(() => {
@@ -565,6 +614,33 @@ export default function RekapBarangKosong() {
           </div>
         ) : (
           <div className="space-y-3">
+            {cari.trim() && readyPerOutlet.length > 0 && (
+              <div className="bg-blue-50 border border-blue-300 rounded-lg p-3 space-y-2">
+                <div className="text-sm font-semibold text-blue-900">📋 Salin untuk dikirim ke outlet</div>
+                {readyPerOutlet.slice(0, 20).map((o) => (
+                  <div key={o.nio || o.nama} className="bg-white border border-blue-200 rounded-lg p-2.5">
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="min-w-0">
+                        <div className="font-medium text-gray-800 break-words">{o.nama}</div>
+                        <div className="text-xs text-gray-500">{o.nio || '-'} · {o.items.length} barang ready</div>
+                      </div>
+                      <button onClick={() => salinOutlet(o)}
+                        className="shrink-0 px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700">
+                        📋 Copy
+                      </button>
+                    </div>
+                    <ul className="mt-1.5 text-xs text-gray-700 space-y-0.5">
+                      {o.items.map((r) => (
+                        <li key={r.id}>• {namaBarang(r)}<span className="text-gray-500">{teksHarga(r)}</span></li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+                {readyPerOutlet.length > 20 && (
+                  <div className="text-xs text-gray-500">Ada {readyPerOutlet.length} outlet. Ketik nama outlet lebih spesifik.</div>
+                )}
+              </div>
+            )}
             {followUp.map((g) => {
               const r0 = g.rows[0];
               return (
