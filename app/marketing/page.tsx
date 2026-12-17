@@ -10,7 +10,7 @@ import type { ExportRow } from '@/lib/export';
 import { useAuth, useRoleCheck, useAutoRefresh } from '@/lib/hooks';
 import { LoadingSpinner, PageHeader } from '@/app/components/UIComponents';
 import ShippingBadge from '@/app/components/ShippingBadge';
-import { generateInvoicePDF } from '@/lib/invoice-pdf';
+import { generateInvoicePDF, isBelumRelease, parseInvoiceItemsForPDF } from '@/lib/invoice-pdf';
 import { getFakturImages, FakturImage } from '@/lib/faktur-images';
 import { createDiscountRequest, getDiscountRequests, type DiscountRequest, getInvoiceFilterOptionsReadOnly, getFilteredInvoiceHistoryReadOnly, type InvoiceHistory } from '@/lib/discount-requests';
 import { getSalesReport } from '@/lib/sales-report';
@@ -748,7 +748,7 @@ Invoice #${invoice.invoice_number}
 Outlet: ${invoice.outlet?.name || invoice.outlet_id}
 NIO: ${invoice.outlet?.NIO || '-'}
 Jumlah: Rp ${invoice.amount?.toLocaleString('id-ID') || 0}
-Status: ${invoice.status}
+Status: ${isBelumRelease(invoice) ? 'BELUM RELEASE (menunggu persetujuan keuangan)' : invoice.status}
 
 Terima kasih!
     `.trim();
@@ -1005,6 +1005,18 @@ Terima kasih!
                           ✎ Edit
                         </button>
                       )}
+                      <button
+                        onClick={() => openDetailModal(invoice)}
+                        className="flex items-center gap-2 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors text-sm"
+                      >
+                        👁 Lihat Invoice
+                      </button>
+                      <button
+                        onClick={() => handleDownloadPDF(invoice)}
+                        className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors text-sm"
+                      >
+                        📥 PDF
+                      </button>
                     </div>
                   </div>
                   );
@@ -2154,6 +2166,12 @@ Terima kasih!
         <div className="fixed inset-0 bg-black/60 flex items-end sm:items-center justify-center z-50">
           <div className="bg-gray-900 border-t sm:border border-gray-800 rounded-t-2xl sm:rounded-2xl p-4 sm:p-6 w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto">
             <div className="sm:hidden w-10 h-1 bg-gray-600 rounded-full mx-auto -mt-1 mb-4" />
+            {isBelumRelease(detailInvoice) && (
+              <div className="mb-4 rounded-lg bg-red-600 px-4 py-3 text-white">
+                <div className="text-lg font-extrabold tracking-wide">⚠️ BELUM RELEASE</div>
+                <div className="text-xs text-red-100">Menunggu persetujuan keuangan — isi & harga masih dapat berubah.</div>
+              </div>
+            )}
             <div className="flex justify-between items-start mb-6">
               <div>
                 <h2 className="text-2xl font-bold text-white">
@@ -2189,11 +2207,14 @@ Terima kasih!
                       ? 'bg-red-900 text-red-200'
                       : detailInvoice.status === 'paid'
                       ? 'bg-blue-900 text-blue-200'
+                      : isBelumRelease(detailInvoice)
+                      ? 'bg-red-900 text-red-200'
                       : 'bg-gray-700 text-gray-200'
                   }`}>
                     {detailInvoice.status === 'released' ? '✓ Released' : 
                      detailInvoice.status === 'rejected' ? '✗ Rejected' : 
-                     detailInvoice.status === 'paid' ? '💰 Paid' : 'Unknown'}
+                     detailInvoice.status === 'paid' ? '💰 Paid' :
+                     isBelumRelease(detailInvoice) ? `Belum Release (${detailInvoice.status === 'draft' ? 'Draft' : 'Posted'})` : 'Unknown'}
                   </span>
                 </div>
               </div>
@@ -2203,6 +2224,35 @@ Terima kasih!
                 </div>
               )}
             </div>
+
+            {/* Daftar Barang */}
+            {(() => {
+              const items = parseInvoiceItemsForPDF(detailInvoice);
+              if (items.length === 0) return null;
+              return (
+                <div className="mb-6">
+                  <h3 className="text-white font-semibold mb-3">Daftar Barang ({items.length})</h3>
+                  <div className="bg-gray-800 border border-gray-700 rounded-lg divide-y divide-gray-700">
+                    {items.map((item, i) => {
+                      const nama = item.product_name || item.nama_barang || item.name || item.customName || item.product?.name || '-';
+                      const qty = Number(item.qty || item.quantity || 0);
+                      const harga = Number(item.price || item.harga || item.product?.price || item.customPrice || 0);
+                      const diskon = Number(item.discount || 0);
+                      const subtotal = Number(item.subtotal ?? (qty * harga - diskon));
+                      return (
+                        <div key={i} className="px-3 py-2 text-sm">
+                          <div className="text-white break-words">{i + 1}. {String(nama)}</div>
+                          <div className="flex justify-between text-xs text-gray-400 mt-0.5">
+                            <span>{qty.toLocaleString('id-ID')} × Rp {harga.toLocaleString('id-ID')}{diskon ? ` · disk Rp ${diskon.toLocaleString('id-ID')}` : ''}</span>
+                            <span className="text-white font-semibold">Rp {subtotal.toLocaleString('id-ID')}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Status Badges */}
             <div className="mb-6">

@@ -1,4 +1,4 @@
-import { jsPDF } from 'jspdf';
+import { jsPDF, GState } from 'jspdf';
 
 interface InvoiceItem {
   product_name?: string;
@@ -22,6 +22,9 @@ interface InvoiceForPDF {
   items?: InvoiceItem[] | string | unknown;
   amount?: number;
   released_at?: string;
+  order_created_at?: string;
+  created_at?: string;
+  status?: string;
   faktur_number?: string;
   faktur_officer_name?: string;
   pb?: boolean;
@@ -56,6 +59,11 @@ export function formatDateForPDF(dateString?: string): string {
   return new Date(dateString).toLocaleDateString('id-ID', {
     day: '2-digit', month: 'long', year: 'numeric',
   });
+}
+
+/** Invoice yang belum di-release keuangan (masih draft / posted) */
+export function isBelumRelease(invoice: { status?: string }): boolean {
+  return invoice.status === 'draft' || invoice.status === 'posted';
 }
 
 export function generateInvoicePDF(invoice: InvoiceForPDF): void {
@@ -110,6 +118,19 @@ export function generateInvoicePDF(invoice: InvoiceForPDF): void {
 
     let y = 44;
 
+    // ── PITA "BELUM RELEASE" (invoice belum disetujui keuangan) ──
+    const belumRelease = isBelumRelease(invoice);
+    if (belumRelease) {
+      setFill(220, 38, 38);
+      pdf.rect(0, 36, pageWidth, 9, 'F');
+      setColor(...WHITE);
+      pdf.setFontSize(11); pdf.setFont('helvetica', 'bold');
+      pdf.text('STATUS: BELUM RELEASE', margin, 42);
+      pdf.setFontSize(7.5); pdf.setFont('helvetica', 'normal');
+      pdf.text('Menunggu persetujuan keuangan - isi & harga masih dapat berubah', pageWidth - margin, 42, { align: 'right' });
+      y = 51;
+    }
+
     // ── INFO GRID ────────────────────────────────────────────────
     const leftW  = contentWidth * 0.55;
     const rightX = margin + leftW + 6;
@@ -139,7 +160,7 @@ export function generateInvoicePDF(invoice: InvoiceForPDF): void {
     const infoRows = [
       ['No. Faktur', invoice.faktur_number || '-'],
       ['No. Order',  formatOrderIdForPDF(invoice.order_id)],
-      ['Tgl. Order', formatDateForPDF(invoice.released_at)],
+      ['Tgl. Order', formatDateForPDF(invoice.released_at || invoice.order_created_at || invoice.created_at)],
       ['Fakturis',   invoice.faktur_officer_name || '-'],
     ];
     infoRows.forEach(([label, value], i) => {
@@ -269,8 +290,22 @@ export function generateInvoicePDF(invoice: InvoiceForPDF): void {
     pdf.setFontSize(7); pdf.setFont('helvetica', 'normal');
     pdf.text('PT. RAGASI — Dokumen ini dicetak secara otomatis oleh sistem', pageWidth / 2, pageHeight - 4, { align: 'center' });
 
+    // Watermark samar di setiap halaman untuk invoice yang belum release
+    if (belumRelease) {
+      const pages = pdf.getNumberOfPages();
+      for (let pg = 1; pg <= pages; pg++) {
+        pdf.setPage(pg);
+        pdf.saveGraphicsState();
+        pdf.setGState(new GState({ opacity: 0.12 }));
+        setColor(220, 38, 38);
+        pdf.setFontSize(64); pdf.setFont('helvetica', 'bold');
+        pdf.text('BELUM RELEASE', pageWidth / 2, pageHeight / 2 + 20, { align: 'center', angle: 35 });
+        pdf.restoreGraphicsState();
+      }
+    }
+
     const fakturLabel = invoice.faktur_number || formatOrderIdForPDF(invoice.order_id);
-    const fileName = `FAKTUR_${(outlet.name || 'OUTLET').toString().replace(/\s+/g, '_')}_${fakturLabel}.pdf`;
+    const fileName = `${belumRelease ? 'BELUM_RELEASE_' : ''}FAKTUR_${(outlet.name || 'OUTLET').toString().replace(/\s+/g, '_')}_${fakturLabel}.pdf`;
     pdf.save(fileName);
   } catch (err) {
     console.error('Error generating PDF:', err);
