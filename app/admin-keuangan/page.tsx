@@ -10,6 +10,7 @@ import { useAuth, useRoleCheck, useAutoRefresh } from '@/lib/hooks';
 import { LoadingSpinner, PageHeader } from '@/app/components/UIComponents';
 import ShippingBadge from '@/app/components/ShippingBadge';
 import InvoiceAgingTable from '@/app/components/InvoiceAgingTable';
+import DataOutletManager from '@/app/components/DataOutletManager';
 
 type KeuanganInvoice = {
   id?: string;
@@ -39,7 +40,7 @@ export default function AdminKeuanganDashboard() {
 
   const [invoices, setInvoices] = useState<KeuanganInvoice[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [tab, setTab] = useState<'invoices' | 'daftar-karyawan' | 'laporan-penjualan' | 'cek-faktur'>('invoices');
+  const [tab, setTab] = useState<'invoices' | 'daftar-karyawan' | 'laporan-penjualan' | 'cek-faktur' | 'data-outlet'>('invoices');
   const [isLoading, setIsLoading] = useState(true);
   const [releaseLoading, setReleaseLoading] = useState(false);
   const [releaseSuccess, setReleaseSuccess] = useState<string | null>(null);
@@ -497,7 +498,7 @@ Generated: ${new Date().toLocaleString('id-ID')}
         )}
 
         {/* Tabs */}
-        <div className="flex gap-4 mb-8">
+        <div className="flex flex-wrap gap-2 sm:gap-4 mb-8">
           <button
             onClick={() => {
               setTab('daftar-karyawan');
@@ -553,7 +554,23 @@ Generated: ${new Date().toLocaleString('id-ID')}
           >
             📋 Cek Faktur
           </button>
+          <button
+            onClick={() => {
+              setTab('data-outlet');
+              setInvoiceSearchQuery('');
+            }}
+            className={`py-2 px-4 rounded-lg font-medium transition-colors ${
+              tab === 'data-outlet'
+                ? 'bg-blue-600 text-white'
+                : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
+            }`}
+          >
+            🏪 Data Outlet
+          </button>
         </div>
+
+        {/* Data Outlet Tab (sama dengan Super Admin) */}
+        {tab === 'data-outlet' && <DataOutletManager />}
 
         {/* Cek Faktur Tab */}
         {tab === 'cek-faktur' && (

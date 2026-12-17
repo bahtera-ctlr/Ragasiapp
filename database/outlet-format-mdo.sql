@@ -1,5 +1,5 @@
 -- =====================================================================
--- Data Outlet format MDO (Super Admin → Data Outlet)
+-- Data Outlet format MDO (Super Admin & Keuangan → Data Outlet)
 -- =====================================================================
 -- Format file baru (pemisah titik koma):
 --   Kecamatan;No Outlet;Nama Outlet;ME;Status;RY;Cluster;Kelompok;Target;
@@ -18,7 +18,7 @@
 --        TOP, HC, saldo. Nama panel tidak diubah.
 --      - Outlet yang tidak ada di file (dan bukan panel dari outlet di file)
 --        dinonaktifkan (is_active = false), TIDAK dihapus.
---      - Hanya super_admin. Kalau ada error, tidak ada yang berubah.
+--      - Hanya super_admin dan admin_keuangan. Kalau ada error, tidak ada yang berubah.
 --
 -- Aman dijalankan ulang. Tidak mengubah data saat file ini dijalankan.
 -- =====================================================================
@@ -59,8 +59,8 @@ BEGIN
   END IF;
 
   SELECT u.role INTO v_role FROM users u WHERE u.id = auth.uid();
-  IF v_role IS DISTINCT FROM 'super_admin' THEN
-    RETURN QUERY SELECT FALSE, 'Hanya Super Admin yang boleh upload data outlet'::TEXT, 0;
+  IF v_role IS NULL OR v_role NOT IN ('super_admin', 'admin_keuangan') THEN
+    RETURN QUERY SELECT FALSE, 'Hanya Super Admin dan Admin Keuangan yang boleh upload data outlet'::TEXT, 0;
     RETURN;
   END IF;
 
