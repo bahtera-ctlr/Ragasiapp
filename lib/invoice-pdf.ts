@@ -208,8 +208,9 @@ export function generateInvoicePDF(invoice: InvoiceForPDF): void {
       const itemName = item.product_name || item.nama_barang || item.name || item.customName || item.product?.name || '-';
       const qty      = item.qty || item.quantity || 0;
       const price    = item.price || item.harga || item.product?.price || item.customPrice || 0;
-      const discount = item.discount || 0;
-      const subtotal = item.subtotal ?? (qty * price - discount);
+      // Diskon tersimpan sebagai PERSEN sesuai aturan cluster (mis. 7,5 / 12,5 / 20)
+      const discount = Number(item.discount || 0);
+      const subtotal = item.subtotal ?? qty * price * (1 - discount / 100);
       total += subtotal;
 
       const nameLines = pdf.splitTextToSize(itemName, COL.name.w - 2);
@@ -236,7 +237,7 @@ export function generateInvoicePDF(invoice: InvoiceForPDF): void {
 
       if (discount > 0) {
         setColor(220, 50, 50);
-        pdf.text(`-${rp(discount)}`, COL.discount.x + COL.discount.w, y + 5, { align: 'right' });
+        pdf.text(`${discount.toLocaleString('id-ID')}%`, COL.discount.x + COL.discount.w, y + 5, { align: 'right' });
         setColor(...GRAY_D);
       } else {
         setColor(...GRAY_M);

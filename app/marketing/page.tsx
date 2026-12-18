@@ -2238,12 +2238,12 @@ Terima kasih!
                       const qty = Number(item.qty || item.quantity || 0);
                       const harga = Number(item.price || item.harga || item.product?.price || item.customPrice || 0);
                       const diskon = Number(item.discount || 0);
-                      const subtotal = Number(item.subtotal ?? (qty * harga - diskon));
+                      const subtotal = Number(item.subtotal ?? qty * harga * (1 - diskon / 100));
                       return (
                         <div key={i} className="px-3 py-2 text-sm">
                           <div className="text-white break-words">{i + 1}. {String(nama)}</div>
                           <div className="flex justify-between text-xs text-gray-400 mt-0.5">
-                            <span>{qty.toLocaleString('id-ID')} × Rp {harga.toLocaleString('id-ID')}{diskon ? ` · disk Rp ${diskon.toLocaleString('id-ID')}` : ''}</span>
+                            <span>{qty.toLocaleString('id-ID')} × Rp {harga.toLocaleString('id-ID')}{diskon ? ` · disk ${diskon.toLocaleString('id-ID')}%` : ''}</span>
                             <span className="text-white font-semibold">Rp {subtotal.toLocaleString('id-ID')}</span>
                           </div>
                         </div>
