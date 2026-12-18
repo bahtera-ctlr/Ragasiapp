@@ -186,6 +186,20 @@ function SearchableSelect({
   );
 }
 
+const SUPER_MENU = [
+  { key: 'dashboard',            label: 'Dashboard',     icon: '📊', color: 'blue'   },
+  { key: 'users',                label: 'Users',         icon: '👥', color: 'blue'   },
+  { key: 'pengajuan-diskon',     label: 'Diskon',        icon: '💰', color: 'blue'   },
+  { key: 'historis-pengambilan', label: 'Historis',      icon: '🗂️', color: 'blue'   },
+  { key: 'daftar-harga',         label: 'Daftar Harga',  icon: '💵', color: 'green'  },
+  { key: 'data-outlet',          label: 'Data Outlet',   icon: '🏪', color: 'green'  },
+  { key: 'data-barang',          label: 'Data Barang',   icon: '📦', color: 'green'  },
+  { key: 'barang-kosong',        label: 'Barang Kosong', icon: '📋', color: 'green'  },
+  { key: 'report-sales',         label: 'Report Sales',  icon: '📈', color: 'green'  },
+  { key: 'akses-halaman',        label: 'Akses Halaman', icon: '🔗', color: 'purple' },
+  { key: 'kelola-data',          label: 'Kelola Data',   icon: '🗑️', color: 'red'    },
+] as const;
+
 export default function AdminSuperDashboard() {
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
@@ -207,6 +221,9 @@ export default function AdminSuperDashboard() {
 
   // Tab state
   const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'pengajuan-diskon' | 'historis-pengambilan' | 'report-sales' | 'akses-halaman' | 'kelola-data' | 'daftar-harga' | 'data-outlet' | 'data-barang' | 'barang-kosong'>('dashboard');
+  // Menu samping: laci di HP (tertutup awalnya), kolom di layar lebar (terbuka awalnya)
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuDesktop, setMenuDesktop] = useState(true);
 
   // Kelola Data states
   type AdminInvoice = { id: string; outlet_id: string; outlet?: { name?: string; NIO?: string } | null; amount: number; status: string; faktur_status?: string; faktur_number?: string; shipment_status?: string; delivery_status?: string; created_at: string };
@@ -1449,68 +1466,87 @@ export default function AdminSuperDashboard() {
           </button>
         </div>
       )}
-      {/* Header */}
-      <div className="bg-gray-800 border-b border-gray-700 shadow-lg">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-3xl font-bold text-white">Super Admin Dashboard</h1>
-              <p className="text-gray-400 text-sm mt-1">Manajemen Sistem & Penjualan</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => router.push('/ai-assistant')}
-                className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg font-medium transition"
-              >
-                🤖 Si Joni
-              </button>
-              <button
-                onClick={handleLogout}
-                className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-medium transition"
-              >
-                Logout
-              </button>
-            </div>
+      {/* Header: tombol menu (kiri), judul tab aktif, logout (ikon) */}
+      <header className="bg-gray-800 border-b border-gray-700 sticky top-0 z-30">
+        <div className="px-3 sm:px-6 py-2.5 sm:py-3 flex items-center gap-3">
+          <button
+            onClick={() => {
+              // Layar lebar: sembunyikan/tampilkan kolom menu. HP: buka/tutup laci menu.
+              if (window.matchMedia('(min-width: 1024px)').matches) setMenuDesktop((v) => !v);
+              else setMenuOpen((v) => !v);
+            }}
+            aria-label="Buka/tutup menu"
+            className="p-2 -ml-1 rounded-lg text-gray-300 hover:bg-gray-700 hover:text-white"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-6 h-6">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-base sm:text-xl font-bold leading-tight text-white truncate">
+              {SUPER_MENU.find((m) => m.key === activeTab)?.label ?? 'Super Admin'}
+            </h1>
+            <p className="text-gray-400 text-[11px] sm:text-xs leading-tight">Super Admin Dashboard</p>
           </div>
+          <button
+            onClick={handleLogout}
+            aria-label="Logout"
+            title="Logout"
+            className="p-2 rounded-lg text-red-400 hover:bg-red-600 hover:text-white"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <path d="M16 17l5-5-5-5" />
+              <path d="M21 12H9" />
+            </svg>
+          </button>
         </div>
-      </div>
+      </header>
 
-      {/* Tab Navigation */}
-      <div className="bg-gray-800 border-b border-gray-700 sticky top-0 z-10 overflow-x-auto">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex min-w-max">
-          {([
-            { key: 'dashboard',              label: 'Dashboard',       icon: '📊', color: 'blue'   },
-            { key: 'users',                  label: 'Users',           icon: '👥', color: 'blue'   },
-            { key: 'pengajuan-diskon',       label: 'Diskon',          icon: '💰', color: 'blue'   },
-            { key: 'historis-pengambilan',   label: 'Historis',        icon: '🗂️', color: 'blue'   },
-            { key: 'daftar-harga',           label: 'Daftar Harga',    icon: '💵', color: 'green'  },
-            { key: 'data-outlet',            label: 'Data Outlet',     icon: '🏪', color: 'green'  },
-            { key: 'data-barang',            label: 'Data Barang',     icon: '📦', color: 'green'  },
-            { key: 'barang-kosong',          label: 'Barang Kosong',   icon: '📋', color: 'green'  },
-            { key: 'report-sales',           label: 'Report Sales',    icon: '📈', color: 'green'  },
-            { key: 'akses-halaman',          label: 'Akses Halaman',   icon: '🔗', color: 'purple' },
-            { key: 'kelola-data',            label: 'Kelola Data',     icon: '🗑️', color: 'red'    },
-          ] as const).map(({ key, label, icon, color }) => {
-            const isActive = activeTab === key;
-            const borderColor = isActive
-              ? color === 'green' ? 'border-green-500 text-green-400'
-              : color === 'purple' ? 'border-purple-500 text-purple-400'
-              : color === 'red' ? 'border-red-500 text-red-400'
-              : 'border-blue-500 text-blue-400'
-              : 'border-transparent text-gray-400 hover:text-gray-300';
-            return (
-              <button
-                key={key}
-                onClick={() => setActiveTab(key)}
-                className={`py-3 px-4 text-sm font-medium border-b-2 transition whitespace-nowrap ${borderColor}`}
-              >
-                {icon} {label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      {/* Latar gelap saat menu terbuka di HP */}
+      {menuOpen && (
+        <div className="fixed inset-0 bg-black/60 z-30 lg:hidden" onClick={() => setMenuOpen(false)} />
+      )}
 
+      <div className="flex">
+        {/* Menu samping kiri: laci di HP, kolom yang bisa disembunyikan di layar lebar */}
+        <aside
+          className={`fixed lg:sticky top-0 lg:top-16 lg:self-start left-0 z-40 lg:z-10 h-full lg:h-[calc(100vh-4rem)] w-64 shrink-0 bg-gray-800 border-r border-gray-700 overflow-y-auto transition-transform duration-200
+            ${menuOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 ${menuDesktop ? 'lg:block' : 'lg:hidden'}`}
+        >
+          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-700 lg:hidden">
+            <span className="font-bold text-white">Menu</span>
+            <button onClick={() => setMenuOpen(false)} aria-label="Tutup menu" className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-700 hover:text-white text-xl leading-none">✕</button>
+          </div>
+          <nav className="p-2 space-y-0.5">
+            {SUPER_MENU.map(({ key, label, icon, color }) => {
+              const isActive = activeTab === key;
+              const aktif = color === 'green' ? 'bg-green-600' : color === 'purple' ? 'bg-purple-600' : color === 'red' ? 'bg-red-600' : 'bg-blue-600';
+              return (
+                <button
+                  key={key}
+                  onClick={() => { setActiveTab(key); setMenuOpen(false); }}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-left transition-colors ${
+                    isActive ? `${aktif} text-white` : 'text-gray-300 hover:bg-gray-700'
+                  }`}
+                >
+                  <span className="w-5 text-center">{icon}</span>
+                  {label}
+                </button>
+              );
+            })}
+            <div className="my-2 border-t border-gray-700" />
+            <button
+              onClick={() => router.push('/ai-assistant')}
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-left text-purple-300 hover:bg-gray-700"
+            >
+              <span className="w-5 text-center">🤖</span>
+              Si Joni
+            </button>
+          </nav>
+        </aside>
+
+        <div className="flex-1 min-w-0">
       {/* Content */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* DASHBOARD TAB */}
@@ -2757,6 +2793,9 @@ export default function AdminSuperDashboard() {
           </>)}
         </div>
       )}
+
+        </div>
+      </div>
 
       {/* Upload CSV Modal */}
       {showUploadModal && (
