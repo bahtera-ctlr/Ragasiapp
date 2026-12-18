@@ -420,9 +420,9 @@ export default function RekapBarangKosong() {
       setNotice('Tidak ada data pada periode/filter ini');
       return;
     }
-    const header = ['Tanggal', 'Outlet', 'NIO', 'ME', 'Marketing', 'Jenis', 'NB', 'Nama Barang', 'Nama di Pesanan', 'Qty', 'Satuan', 'Qty Dasar', 'Satuan Dasar', 'Stok Sekarang', 'Status'];
+    const header = ['Tahun', 'Bulan', 'Tanggal', 'Outlet', 'NIO', 'ME', 'Marketing', 'Jenis', 'NB', 'Nama Barang', 'Nama di Pesanan', 'Qty', 'Satuan', 'Qty Dasar', 'Satuan Dasar', 'Stok Sekarang', 'Status'];
     const lines = filtered.map((r) => [
-      fmtWaktu(r.created_at), r.outlet_name, r.outlet_nio, r.me_outlet, r.marketing_name,
+      ...(r.created_at ? tglInput(new Date(r.created_at)).split('-') : ['', '', '']), r.outlet_name, r.outlet_nio, r.me_outlet, r.marketing_name,
       r.match_status === 'nsku' ? 'NSKU' : r.match_status === 'teridentifikasi' ? 'NB' : 'Belum teridentifikasi',
       r.nomor_barang, r.nama_barang, r.input_name, r.qty_input, r.satuan_input, r.qty_dasar, r.satuan_dasar,
       r.stok_sekarang, statusTampil(r).label,
