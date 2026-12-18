@@ -69,8 +69,8 @@ export function calculateSimilarity(input: string, productName: string): number 
 
 // ---------- Qty & satuan dari satu baris pesanan ----------
 
-const QTY_UNIT_RE = /^(?:box|boc|bov|bog|ball|bx|bk|bok|kotak|pcs|btl|botol|sachet|sach|strip|str|tab(?:let)?|kaps?(?:ul)?|bls|blstr|blister|biji|unit|lembar|pak(?:et)?|dus|karton|slop|lusin|lsn|selusin|roll|tube|tub|amp|ampul|vial|pot|fls|flas|flash|flask)$/i;
-const BOX_UNIT_RE = /^(?:boc|bov|bog|ball|box|pak(?:et)?|bx|bk|bok|kotak|dus|karton)$/i;
+const QTY_UNIT_RE = /^(?:box|boc|bov|bog|ball|bx|bk|pk|bok|kotak|pcs|btl|botol|sachet|sach|strip|str|tab(?:let)?|kaps?(?:ul)?|bls|blstr|blister|biji|unit|lembar|pak(?:et)?|dus|karton|slop|lusin|lsn|selusin|roll|tube|tub|amp|ampul|vial|pot|fls|flas|flash|flask)$/i;
+const BOX_UNIT_RE = /^(?:boc|bov|bog|ball|box|pak(?:et)?|pk|bx|bk|bok|kotak|dus|karton)$/i;
 const STRIP_UNIT_RE = /^(?:str|strip|bls|blstr|blister|tab(?:let)?|kaps?(?:ul)?)$/i;
 
 export type UnitType = 'box' | 'strip' | 'satuan';

@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import NskuPicker from '@/app/components/NskuPicker';
 import { muatNsku, normNsku, type Nsku } from '@/lib/nsku';
-import { calculateSimilarity, kataPenting, kecocokanKata, normStr, outletWords, parseQtyLine, satuanBertentangan, unitTypeOf, type UnitType } from '@/lib/product-match';
+import { buatIndeks, cariAlias, kunciAlias, muatAlias, simpanAlias, takaranBentrok, urutkanCocok, type PetaAlias } from '@/lib/cocok-barang';
+import { calculateSimilarity, kataPenting, kecocokanKata, outletWords, parseQtyLine, satuanBertentangan, unitTypeOf, type UnitType } from '@/lib/product-match';
 
 type Produk = {
   id: string;
@@ -61,7 +62,7 @@ async function ambilSemua<T>(tabel: string, kolom: string, hanyaAktif = false): 
 export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan: string) => void; onTutup: () => void }) {
   const [produk, setProduk] = useState<Produk[]>([]);
   const [outlets, setOutlets] = useState<Outlet[]>([]);
-  const [aliasMap, setAliasMap] = useState<Map<string, string>>(new Map());
+  const [aliasMap, setAliasMap] = useState<PetaAlias>(new Map());
   const [nskuList, setNskuList] = useState<Nsku[]>([]);
   const [nskuAlias, setNskuAlias] = useState<Map<string, string>>(new Map());
   const [nskuPick, setNskuPick] = useState<string | null>(null);
@@ -84,16 +85,14 @@ export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan
         const [p, o, a] = await Promise.all([
           ambilSemua<Produk>('products', 'id, nomor_barang, nama_barang, stok, harga_jual_ragasi, isi_box, satuan'),
           ambilSemua<Outlet>('outlets', 'id, nio, name, me', true),
-          supabase.rpc('rbk_alias_list'),
+          muatAlias(),
         ]);
         const ns = await muatNsku();
         setNskuList(ns.list);
         setNskuAlias(ns.alias);
         setProduk(p);
         setOutlets(o);
-        if (!a.error && Array.isArray(a.data)) {
-          setAliasMap(new Map((a.data as { alias_norm: string; nomor_barang: string }[]).map((x) => [x.alias_norm, x.nomor_barang])));
-        }
+        setAliasMap(a);
         if (p.length === 0) setGagalMuat('Data barang tidak termuat (0 barang). Pastikan sudah login.');
       } catch (e) {
         setGagalMuat(e instanceof Error ? e.message : String(e));
@@ -103,7 +102,10 @@ export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan
     })();
   }, []);
 
-  const produkByNb = useMemo(() => new Map(produk.map((p) => [p.nomor_barang, p])), [produk]);
+  const indeks = useMemo(() => buatIndeks(produk, (p) => ({
+    nama: p.nama_barang, nb: p.nomor_barang, satuan: p.satuan, stok: p.stok ?? 0, harga: p.harga_jual_ragasi ?? 0,
+  })), [produk]);
+  const siapById = useMemo(() => new Map(indeks.semua.map((s) => [s.asli.id, s])), [indeks]);
   const produkKata = useMemo(() => new Map(produk.map((p) => [p.id, kataPenting(p.nama_barang)])), [produk]);
   const daftarMe = useMemo(() => [...new Set(outlets.map((o) => o.me).filter((m): m is string => !!m))].sort(), [outlets]);
 
@@ -117,9 +119,9 @@ export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan
 
   // Otomatis hanya jika: alias yang pernah dikoreksi, ATAU semua kata input ada di nama barang.
   // Selain itu "belum teridentifikasi" + saran (tidak menebak NB).
-  function cocokBarang(nama: string, unit = ''): { product: Produk | null; saran: Produk[] } {
-    const alias = aliasMap.get(normStr(nama));
-    if (alias && produkByNb.get(alias)) return { product: produkByNb.get(alias)!, saran: [] };
+  function cocokBarang(nama: string, line: string, unit = ''): { product: Produk | null; saran: Produk[] } {
+    const { pasti, ragu } = cariAlias(nama, line, indeks, aliasMap);
+    if (pasti) return { product: pasti.asli, saran: [] };
     const kata = kataPenting(nama);
     const skor = produk
       .map((p) => {
@@ -129,13 +131,15 @@ export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan
       })
       .filter((x) => x.merekCocok && x.r >= 0.5)
       .sort((a, b) => b.r - a.r || urut(a.p, b.p) || a.lebih - b.lebih);
-    if (skor.length && skor[0].r === 1) {
+    // Semua kata cocok di beberapa barang → urutkan menurut takaran, satuan pesanan & varian
+    const penuh = urutkanCocok(nama, line, skor.filter((x) => x.r === 1).map((x) => siapById.get(x.p.id)!)).map((s) => s.asli);
+    if (penuh.length > 0) {
       // Satuan pesanan bertentangan (mis. "3 fls" = botol, barang satuannya STR) →
       // jangan dipilih otomatis; tampilkan sebagai saran saja.
-      if (satuanBertentangan(unit, skor[0].p.satuan)) return { product: null, saran: skor.slice(0, 3).map((x) => x.p) };
-      return { product: skor[0].p, saran: [] };
+      if (satuanBertentangan(unit, penuh[0].satuan) || takaranBentrok(nama, penuh[0].nama_barang)) return { product: null, saran: penuh.slice(0, 3) };
+      return { product: penuh[0], saran: [] };
     }
-    let saran = skor.slice(0, 3).map((x) => x.p);
+    let saran = [...new Set([...(ragu ? [ragu.asli] : []), ...skor.map((x) => x.p)])].slice(0, 3);
     if (saran.length === 0) {
       saran = produk
         .map((p) => ({ p, s: calculateSimilarity(nama, p.nama_barang) }))
@@ -201,7 +205,7 @@ export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan
       }
       const p = parseQtyLine(line);
       if (!p.name) continue;
-      const { product, saran } = cocokBarang(p.name, p.unit);
+      const { product, saran } = cocokBarang(p.name, line, p.unit);
       const nskuId = product ? undefined : nskuAlias.get(normNsku(p.name));
       const nskuDikenal = nskuId ? nskuList.find((n) => n.id === nskuId) : undefined;
       aktif.items.push({
@@ -226,10 +230,10 @@ export default function RbkInputBulk({ onSelesai, onTutup }: { onSelesai: (pesan
     ubahItem(bk, it.key, (i) => ({ ...i, product: p, saran: [], nsku: false, nskuNama: undefined }));
     setCariBarang(null);
     // Sistem belajar: simpan alias (sama seperti koreksi di Sales Order)
-    const n = normStr(it.inputName);
-    if (n.length >= 2 && aliasMap.get(n) !== p.nomor_barang) {
-      supabase.rpc('rbk_alias_simpan', { p_alias_norm: n, p_alias_text: it.inputName, p_product_id: p.id }).then(({ error }) => {
-        if (!error) setAliasMap((m) => new Map(m).set(n, p.nomor_barang));
+    if (aliasMap.get(kunciAlias(it.inputName, it.line)) !== p.nomor_barang) {
+      simpanAlias(it.inputName, it.line, p.id).then(({ kunci: k, error }) => {
+        if (error) setError(`Koreksi "${it.line}" belum tersimpan di ingatan sistem: ${error}`);
+        else setAliasMap((m) => new Map(m).set(k, p.nomor_barang));
       });
     }
   }

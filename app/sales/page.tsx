@@ -7,6 +7,7 @@ import { computeDiscountRate } from "@/lib/cluster-discount";
 import NskuPicker from "@/app/components/NskuPicker";
 import { muatNsku, normNsku, type Nsku } from "@/lib/nsku";
 import { limitEfektif } from "@/lib/outlets";
+import { buatIndeks, cocokkanBarang, kunciAlias, muatAlias, simpanAlias, type PetaAlias } from "@/lib/cocok-barang";
 
 type Outlet = {
   id: string;
@@ -38,6 +39,9 @@ type Product = {
   nomor_barang: string | null;
 };
 
+/** Satu baris teks pesanan yang dibaca menjadi barang ini — dipakai untuk mengingat koreksi */
+type Bacaan = { nama: string; line: string; qty: number; unitType: 'box' | 'strip' | 'satuan' };
+
 type CartItem = {
   product: Product | null;
   customName?: string;
@@ -48,6 +52,7 @@ type CartItem = {
   isCustom?: boolean;
   /** Tulisan asli dari teks bulk (mis. "titan 4 box") — hanya untuk dibaca ME, tidak ikut ke invoice */
   inputLine?: string;
+  bacaan?: Bacaan[];
 };
 
 /** Gabungkan tulisan asli bila barang yang sama muncul lebih dari sekali di teks */
@@ -137,7 +142,7 @@ const [rbkEditLine, setRbkEditLine] = useState<number | null>(null);
 const [rbkEditQty, setRbkEditQty] = useState<number>(1);
 const [rbkEditUnit, setRbkEditUnit] = useState<RbkItem['unitType']>('satuan');
 // Alias / singkatan nama barang yang dipelajari dari koreksi marketing: nama ternormalisasi → NB
-const [aliasMap, setAliasMap] = useState<Map<string, string>>(new Map());
+const [aliasMap, setAliasMap] = useState<PetaAlias>(new Map());
 // Daftar NSKU tetap + tulisan pesanan yang sudah dikenali sebagai NSKU
 const [nskuList, setNskuList] = useState<Nsku[]>([]);
 const [nskuAlias, setNskuAlias] = useState<Map<string, string>>(new Map());
@@ -146,11 +151,7 @@ const [nskuPickLine, setNskuPickLine] = useState<number | null>(null);
 
   // FETCH ALIAS BARANG (dari koreksi marketing sebelumnya)
   useEffect(() => {
-    (async () => {
-      const { data, error } = await supabase.rpc("rbk_alias_list");
-      if (error || !Array.isArray(data)) return;
-      setAliasMap(new Map((data as { alias_norm: string; nomor_barang: string }[]).map((a) => [a.alias_norm, a.nomor_barang])));
-    })();
+    muatAlias().then(setAliasMap);
     muatNsku().then(({ list, alias }) => { setNskuList(list); setNskuAlias(alias); });
   }, []);
 
@@ -291,91 +292,15 @@ function handleSelectProduct(product: Product) {
 
 // ─── Bulk matching utilities ────────────────────────────────────────────────
 
-// Units that appear in product names but should be ignored when comparing
-const UNIT_RE = /\b(?:\d*\s*(?:mg|ml|mcg|iu|gr?|kg|l|cc|kaps?(?:ul)?|tab(?:let)?|sachet|sach|pcs|btl|botol|box|strip|amp|vial|tube|biji|unit|lembar|caps?))\b/gi;
-
-function normStr(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(UNIT_RE, '')
-    .replace(/[^\w\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function wordSet(s: string): Set<string> {
-  return new Set(normStr(s).split(' ').filter(w => w.length > 1));
-}
-
-// Token recall: percentage of the user's words found in the product name
-function tokenRecall(input: string, product: string): number {
-  const inputWords = wordSet(input);
-  const productWords = wordSet(product);
-  if (inputWords.size === 0) return 0;
-  let matched = 0;
-  for (const w of inputWords) {
-    if (productWords.has(w)) {
-      matched += 1;
-    } else {
-      // Allow prefix match for abbreviations (min 3 chars, min 60% of target length)
-      let prefixHit = false;
-      for (const pw of productWords) {
-        if (pw.startsWith(w) && w.length >= 3 && w.length / pw.length >= 0.6) {
-          prefixHit = true;
-          break;
-        }
-      }
-      if (prefixHit) matched += 0.8;
-    }
-  }
-  return (matched / inputWords.size) * 100;
-}
-
-// Sørensen–Dice on character trigrams — catches typos
-function trigramScore(a: string, b: string): number {
-  const tri = (s: string): Set<string> => {
-    const n = normStr(s).replace(/\s/g, '');
-    const set = new Set<string>();
-    for (let i = 0; i <= n.length - 3; i++) set.add(n.slice(i, i + 3));
-    return set;
-  };
-  const ta = tri(a);
-  const tb = tri(b);
-  if (ta.size === 0 || tb.size === 0) return 0;
-  let inter = 0;
-  for (const t of ta) if (tb.has(t)) inter++;
-  return (2 * inter / (ta.size + tb.size)) * 100;
-}
-
-function calculateSimilarity(input: string, productName: string): number {
-  if (!input.trim()) return 0;
-  const normInput  = normStr(input);
-  const normProd   = normStr(productName);
-
-  if (normInput === normProd) return 100;
-
-  // Normalized contains (faster than token for exact sub-phrases)
-  if (normProd.includes(normInput)) {
-    const ratio = normInput.length / normProd.length;
-    return ratio >= 0.5 ? 95 : ratio >= 0.3 ? 85 : 75;
-  }
-  if (normInput.includes(normProd) && normProd.length > 3) return 88;
-
-  // Token recall (main signal) + trigram (typo tolerance)
-  const recall = tokenRecall(input, productName);
-  const tScore  = trigramScore(input, productName);
-  return Math.round(recall * 0.7 + tScore * 0.3);
-}
-
 // Satuan DOSIS/UKURAN: angka sebelumnya adalah bagian dari nama produk (bukan qty)
 const DOSAGE_UNIT = /^(?:mg|ml|mcg|iu|gr?|kg|cc|cm|mm|inch|in)$/i;
 // Satuan KUANTITAS: angka sebelumnya ADALAH qty (diperluas dengan keyword box)
-const QTY_UNIT_RE = /^(?:box|boc|bov|bog|bqll|bwll|bju|ball|bx|bk|bok|kotak|pcs|btl|botol|sachet|sach|strip|str|tab(?:let)?|kaps?(?:ul)?|bls|blstr|biji|unit|lembar|pak(?:et)?|dus|karton|slop|lusin|lsn|selusin|roll|tube|tubr|tubd|tbr|amp|vial)$/i;
+const QTY_UNIT_RE = /^(?:box|boc|bov|bog|bqll|bwll|bju|ball|bx|bk|bok|kotak|pcs|btl|botol|sachet|sach|strip|str|tab(?:let)?|kaps?(?:ul)?|bls|blstr|biji|unit|lembar|pak(?:et)?|dus|karton|slop|lusin|lsn|selusin|roll|tube|tubr|tubd|tbr|amp|vial|pk|fls|flas)$/i;
 // Regex untuk angka yang langsung menempel ke satuan (tanpa spasi): "1boc", "3btl", "10tube"
-const GLUED_QTY = /(\d+)(boc|bov|bog|bqll|bwll|bju|ball|box|bx|bk|bok|kotak|pcs|btl|botol|sachet|sach|strip|str|tablet|kapsul|kap|bls|biji|unit|slop|dus|pak|roll|tube|tubr|tubd|tbr|amp|vial|lsn)/i;
+const GLUED_QTY = /(\d+)(boc|bov|bog|bqll|bwll|bju|ball|box|bx|bk|bok|kotak|pcs|btl|botol|sachet|sach|strip|str|tablet|kapsul|kap|bls|biji|unit|slop|dus|pak|pk|fls|flas|roll|tube|tubr|tubd|tbr|amp|vial|lsn)/i;
 
 // Klasifikasi unit type untuk keperluan diskon
-const BOX_UNIT_RE = /^(?:boc|bov|bog|bqll|bwll|bju|ball|box|pak(?:et)?|bx|bk|bok|kotak|dus|karton)$/i;
+const BOX_UNIT_RE = /^(?:boc|bov|bog|bqll|bwll|bju|ball|box|pak(?:et)?|pk|bx|bk|bok|kotak|dus|karton)$/i;
 const STRIP_UNIT_RE = /^(?:str|strip|bls|blstr|blister|tab(?:let)?|kaps?(?:ul)?)$/i;
 
 function detectUnitType(unitToken: string): 'box' | 'satuan' | 'strip' {
@@ -452,7 +377,8 @@ function parseBulkLine(line: string): { name: string; qty: number; unitType: 'bo
   const chosenUnitType = QTY_UNIT_RE.test(chosen.unitToken) ? detectUnitType(chosen.unitToken) : 'strip';
 
   // Remove chosen number AND any qty unit word from the name
-  let name = (cleaned.slice(0, chosen.start) + cleaned.slice(chosen.start + chosen.len))
+  // "pk"/"fls" hanya dibuang bila tepat setelah jumlah ("2 pk"), karena PK juga nama barang
+  const name = (cleaned.slice(0, chosen.start) + cleaned.slice(chosen.start + chosen.len).replace(/^\s*(?:pk|fls|flas)\b/i, ''))
     .replace(/\b(?:boc|bov|bog|bqll|bwll|bju|ball|box|bx|bk|bok|kotak|pcs|btl|botol|sachet|sach|strip|str|tablet|kapsul|kap|bls|biji|unit|lembar|pak|paket|dus|karton|slop|lusin|lsn|roll|tube|tubr|tubd|tbr|amp|vial)\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -500,7 +426,7 @@ function handleBulkAdd() {
 
   // Kumpulkan semua item dalam urutan yang sama seperti teks bulk
   type BulkCartItem =
-    | { isCustom: false; product: NonNullable<typeof products[0]>; qty: number; inputLine: string }
+    | { isCustom: false; product: NonNullable<typeof products[0]>; qty: number; inputLine: string; bacaan: Bacaan }
     | { isCustom: true; customName: string; qty: number; inputLine: string };
 
   const orderedItems: BulkCartItem[] = [];
@@ -510,47 +436,11 @@ function handleBulkAdd() {
     if (!parsed) return;
 
     const { name: productName, qty: rawQty, unitType } = parsed;
-    const normInput = normStr(productName);
-
-    // Exact / contains match first — pakai cache, tidak panggil normStr ulang.
-    // Utamakan barang yang ada stoknya, lalu yang punya HJR (barang aktif), baru arsip.
-    // Nama yang setelah dinormalisasi < 3 huruf (mis. "G-TAB BOTOL" → "") diabaikan,
-    // karena string kosong/pendek selalu "cocok" dengan input apa pun.
-    const containsMatches = normInput.length < 3 ? [] : products.filter((p) => {
-      const nc = productNormCache.get(p.id) ?? '';
-      if (nc.length < 3) return false;
-      return nc.includes(normInput) || normInput.includes(nc);
-    });
-    // Urutan: ada stok → punya HJR → bukan barang ED (mendekati kedaluwarsa) → nama paling dekat (terpendek)
-    const rankMatch = (p: Product) => [
-      (p.stock ?? 0) > 0 ? 0 : 1,
-      (p.price ?? 0) > 0 ? 0 : 1,
-      /^ED\d/i.test(p.name) ? 1 : 0,
-      p.name.length,
-    ];
-    // 1) Alias yang pernah dikoreksi marketing (mis. "pct mef" → PARACET BOX MEF)
-    const aliasNb = aliasMap.get(normInput);
-    const aliasProduct = aliasNb ? productsByNb.get(aliasNb) : undefined;
-    if (aliasProduct) autocorrected.push({ input: productName, matched: aliasProduct.name });
-    // 2) Nama mengandung / terkandung
-    let found = aliasProduct ?? containsMatches.slice().sort((a, b) => {
-      const ra = rankMatch(a), rb = rankMatch(b);
-      for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
-      return 0;
-    })[0];
-
-    // Fuzzy match if no exact hit
-    if (!found) {
-      const scored = products
-        .map((p) => ({ product: p, score: calculateSimilarity(productName, p.name) }))
-        .filter((p) => p.score >= 72)
-        .sort((a, b) => b.score - a.score);
-
-      if (scored.length > 0) {
-        found = scored[0].product;
-        autocorrected.push({ input: productName, matched: found.name });
-      }
-    }
+    const bacaan: Bacaan = { nama: productName, line: line.trim(), qty: rawQty, unitType };
+    // Koreksi yang diingat → nama (takaran, satuan & varian diperhatikan) → kemiripan. Lihat lib/cocok-barang.ts
+    const hasil = cocokkanBarang(productName, line, indeksBarang, aliasMap);
+    const found = hasil.barang;
+    if (found && hasil.cara !== 'nama') autocorrected.push({ input: productName, matched: found.name });
 
     if (found) {
       const product = found;
@@ -558,7 +448,7 @@ function handleBulkAdd() {
       const available = Math.max(0, (product.stock ?? 0) - qtyInCart(product.id));
       const take = Math.min(qtyBase, available);
       if (take > 0) {
-        orderedItems.push({ isCustom: false, product, qty: take, inputLine: line.trim() });
+        orderedItems.push({ isCustom: false, product, qty: take, inputLine: line.trim(), bacaan });
         usedInBatch.set(product.id, (usedInBatch.get(product.id) ?? 0) + take);
         successCount++;
       }
@@ -578,15 +468,7 @@ function handleBulkAdd() {
         );
       }
     } else {
-      // Saran untuk nama yang tidak dikenali (skor 35–71), utamakan barang yang ada stoknya
-      const suggestions = products
-        .map((p) => ({ name: p.name, stock: p.stock ?? 0, score: calculateSimilarity(productName, p.name) }))
-        .filter((p) => p.score >= 35 && p.score < 72)
-        .sort((a, b) => (b.stock > 0 ? 1 : 0) - (a.stock > 0 ? 1 : 0) || b.score - a.score)
-        .slice(0, 3)
-        .map((p) => p.name);
-
-      notFound.push({ name: productName, qty: rawQty, suggestions });
+      notFound.push({ name: productName, qty: rawQty, suggestions: hasil.saran.map((p) => p.name) });
       // Nama tidak dikenali → dicatat ke RBK sebagai "belum teridentifikasi" (tidak masuk invoice)
       // Tulisan yang pernah ditandai NSKU → langsung dikenali sebagai NSKU yang sama
       const nskuId = nskuAlias.get(normNsku(productName));
@@ -596,9 +478,7 @@ function handleBulkAdd() {
         satuanLabel: unitType === 'box' ? 'box' : unitType === 'strip' ? 'strip' : 'unit',
         reason: 'tidak_dikenali', source: 'bulk',
         nsku: !!nskuDikenal, nskuNama: nskuDikenal?.nama,
-        suggestions: products
-          .filter((p) => suggestions.includes(p.name))
-          .slice(0, 3),
+        suggestions: hasil.saran,
       });
     }
   });
@@ -621,6 +501,7 @@ function handleBulkAdd() {
           updatedPrev[existingIdx] = {
             ...existing, qty: newQty, discount: newDiscount, subtotal: newSubtotal,
             inputLine: gabungInputLine(existing.inputLine, item.inputLine),
+            bacaan: [...(existing.bacaan ?? []), item.bacaan],
           };
         } else {
           const appendIdx = toAppend.findIndex((c) => !c.isCustom && c.product?.id === item.product.id);
@@ -630,12 +511,12 @@ function handleBulkAdd() {
             const newQty = ex.qty + item.qty;
             const discount = getDiscount(selectedOutlet.cluster, item.product, newQty);
             const subtotal = newQty * (item.product.price - (item.product.price * discount) / 100);
-            toAppend[appendIdx] = { ...ex, qty: newQty, discount, subtotal, inputLine: gabungInputLine(ex.inputLine, item.inputLine) };
+            toAppend[appendIdx] = { ...ex, qty: newQty, discount, subtotal, inputLine: gabungInputLine(ex.inputLine, item.inputLine), bacaan: [...(ex.bacaan ?? []), item.bacaan] };
             continue;
           }
           const discount = getDiscount(selectedOutlet.cluster, item.product, item.qty);
           const subtotal = item.qty * (item.product.price - (item.product.price * discount) / 100);
-          toAppend.push({ product: item.product, qty: item.qty, discount, subtotal, inputLine: item.inputLine });
+          toAppend.push({ product: item.product, qty: item.qty, discount, subtotal, inputLine: item.inputLine, bacaan: [item.bacaan] });
         }
       } else {
         toAppend.push({
@@ -726,26 +607,42 @@ function removeRbkItem(lineNo: number) {
   setRbkItems((prev) => prev.filter((r) => r.lineNo !== lineNo));
 }
 
+/** Sistem belajar: tulisan pesanan ini = barang ini, untuk pesanan berikutnya. */
+async function ingatKoreksi(nama: string, line: string, product: Product) {
+  if (aliasMap.get(kunciAlias(nama, line)) === product.nomor_barang) return;
+  const { kunci, error } = await simpanAlias(nama, line, product.id);
+  if (error) {
+    console.error("Gagal menyimpan alias:", error);
+    showNotification(`Koreksi "${line || nama}" belum tersimpan di ingatan sistem: ${error}`, "error");
+    return;
+  }
+  if (product.nomor_barang) setAliasMap((prev) => new Map(prev).set(kunci, product.nomor_barang!));
+  showNotification(`Diingat: "${line || nama}" = ${product.name}`, "info");
+}
+
+/** Jumlah dalam satuan dasar untuk satu baris pesanan bila barangnya `product`. */
+function qtyDasar(b: Bacaan, product: Product): number {
+  return b.unitType === 'box' ? b.qty * (product.isi_box || 1) : b.qty;
+}
+
+/** Edit keranjang: barang diganti → hitung ulang jumlah (box → strip) & diskon sesuai barang baru. */
+function pilihProdukEdit(item: CartItem, p: Product) {
+  setEditProduct(p);
+  setEditProductSearch(p.name);
+  setShowEditProductDropdown(false);
+  const b = item.bacaan?.length === 1 ? item.bacaan[0] : undefined;
+  // Hanya bila jumlahnya masih asli dari teks pesanan (belum diubah manual / dipotong stok)
+  const qtyBaru = b && item.product && editQty === qtyDasar(b, item.product) ? qtyDasar(b, p) : editQty;
+  setEditQty(qtyBaru);
+  if (selectedOutlet) setEditDiscount(getDiscount(selectedOutlet.cluster, p, qtyBaru));
+}
+
 /** Koreksi barang "belum teridentifikasi" → pilih barang yang benar dari data barang. */
 function fixRbkProduct(lineNo: number, product: Product) {
   const item = rbkItems.find((r) => r.lineNo === lineNo);
   // Sistem belajar: koreksi dari teks pesanan WA disimpan sebagai alias untuk pesanan berikutnya
   if (item && item.source === 'bulk' && item.inputName) {
-    const aliasNorm = normStr(item.inputName);
-    if (aliasNorm.length >= 2 && aliasMap.get(aliasNorm) !== product.nomor_barang) {
-      supabase
-        .rpc("rbk_alias_simpan", { p_alias_norm: aliasNorm, p_alias_text: item.inputName, p_product_id: product.id })
-        .then(({ error }) => {
-          if (error) {
-            console.error("Gagal menyimpan alias:", error.message);
-            return;
-          }
-          if (product.nomor_barang) {
-            setAliasMap((prev) => new Map(prev).set(aliasNorm, product.nomor_barang!));
-          }
-          showNotification(`Diingat: "${item.inputName}" = ${product.name}`, "info");
-        });
-    }
+    ingatKoreksi(item.inputName, item.inputLine, product);
   }
   setRbkItems((prev) =>
     prev.map((r) =>
@@ -770,7 +667,7 @@ function fixRbkProduct(lineNo: number, product: Product) {
 }
 
 /** Tambah ke keranjang dengan menggabung barang yang sama (diskon dihitung ulang). */
-function addProductToCart(product: Product, addQty: number, inputLine?: string) {
+function addProductToCart(product: Product, addQty: number, inputLine?: string, bacaan?: Bacaan) {
   if (!selectedOutlet || addQty <= 0) return;
   setCart((prev) => {
     const idx = prev.findIndex((c) => !c.isCustom && c.product?.id === product.id);
@@ -778,11 +675,11 @@ function addProductToCart(product: Product, addQty: number, inputLine?: string) 
       const newQty = prev[idx].qty + addQty;
       const discount = getDiscount(selectedOutlet.cluster, product, newQty);
       const subtotal = newQty * (product.price - (product.price * discount) / 100);
-      return prev.map((c, i) => (i === idx ? { ...c, qty: newQty, discount, subtotal, inputLine: gabungInputLine(c.inputLine, inputLine) } : c));
+      return prev.map((c, i) => (i === idx ? { ...c, qty: newQty, discount, subtotal, inputLine: gabungInputLine(c.inputLine, inputLine), bacaan: bacaan ? [...(c.bacaan ?? []), bacaan] : c.bacaan } : c));
     }
     const discount = getDiscount(selectedOutlet.cluster, product, addQty);
     const subtotal = addQty * (product.price - (product.price * discount) / 100);
-    return [...prev, { product, qty: addQty, discount, subtotal, inputLine }];
+    return [...prev, { product, qty: addQty, discount, subtotal, inputLine, bacaan: bacaan ? [bacaan] : undefined }];
   });
 }
 
@@ -798,7 +695,11 @@ function moveRbkToCart(item: RbkItem) {
     showNotification("Stok barang ini tidak cukup untuk dipindah ke keranjang", "error");
     return;
   }
-  addProductToCart(product, take, item.source === 'bulk' ? item.inputLine : undefined);
+  addProductToCart(
+    product, take,
+    item.source === 'bulk' ? item.inputLine : undefined,
+    item.source === 'bulk' ? { nama: item.inputName, line: item.inputLine, qty: item.qty, unitType: item.unitType } : undefined,
+  );
   if (take < qtyBase) {
     setRbkItems((prev) =>
       prev.map((r) =>
@@ -983,23 +884,56 @@ function handleAddItem() {
       const selectedProductForEdit = editProduct || currentItem.product;
       if (!selectedProductForEdit) return;
 
-      const subtotal =
-        editQty *
-        (selectedProductForEdit.price -
-          (selectedProductForEdit.price * editDiscount) / 100);
+      const diganti = selectedProductForEdit.id !== currentItem.product?.id;
+      const bacaan = currentItem.bacaan ?? [];
+      if (diganti) {
+        // Sistem belajar dari koreksi di keranjang. Baris gabungan dari beberapa tulisan berbeda
+        // tidak diingat, karena tidak jelas tulisan mana yang dikoreksi.
+        const kunci = new Set(bacaan.map((b) => kunciAlias(b.nama, b.line)));
+        if (kunci.size === 1) ingatKoreksi(bacaan[0].nama, bacaan[0].line, selectedProductForEdit);
+        else if (kunci.size > 1) showNotification("Baris ini gabungan beberapa tulisan pesanan, jadi koreksinya tidak diingat", "info");
+      }
 
-      setCart((prev) =>
-        prev.map((item, i) =>
-          i === index
-            ? {
-                product: selectedProductForEdit,
-                qty: editQty,
-                discount: editDiscount,
-                subtotal,
-              }
-            : item
-        )
-      );
+      // Barang diganti: yang tidak cukup stoknya dicatat ke RBK, sama seperti saat menambah barang
+      const diBarisLain = cart
+        .filter((c, i) => i !== index && !c.isCustom && c.product?.id === selectedProductForEdit.id)
+        .reduce((s, c) => s + c.qty, 0);
+      const sisaStok = Math.max(0, (selectedProductForEdit.stock ?? 0) - diBarisLain);
+      const qtyMasuk = diganti ? Math.min(editQty, sisaStok) : editQty;
+      if (qtyMasuk < editQty) {
+        addRbkItems([{
+          product: selectedProductForEdit,
+          inputName: bacaan[0]?.nama ?? selectedProductForEdit.name,
+          inputLine: new Set(bacaan.map((b) => kunciAlias(b.nama, b.line))).size === 1 ? bacaan[0].line : '',
+          qty: editQty - qtyMasuk, unitType: 'satuan', satuanLabel: selectedProductForEdit.satuan || 'unit',
+          reason: (selectedProductForEdit.stock ?? 0) <= 0 ? 'stok_kosong' : 'stok_kurang',
+          source: bacaan.length > 0 ? 'bulk' : 'manual',
+        }]);
+        showNotification(`Stok ${selectedProductForEdit.name} tidak cukup: ${editQty - qtyMasuk} dicatat ke RBK`, "info");
+      }
+
+      setCart((prev) => {
+        // Barang pengganti sudah ada di baris lain → digabung ke sana
+        const lain = diganti
+          ? prev.findIndex((c, i) => i !== index && !c.isCustom && c.product?.id === selectedProductForEdit.id)
+          : -1;
+        const tujuan = lain !== -1 ? lain : index;
+        const qtyAkhir = qtyMasuk + (lain !== -1 ? prev[lain].qty : 0);
+        const discount = diganti && selectedOutlet
+          ? getDiscount(selectedOutlet.cluster, selectedProductForEdit, qtyAkhir)
+          : editDiscount;
+        const baris: CartItem = {
+          product: selectedProductForEdit,
+          qty: qtyAkhir,
+          discount,
+          subtotal: qtyAkhir * (selectedProductForEdit.price - (selectedProductForEdit.price * discount) / 100),
+          inputLine: lain !== -1 ? gabungInputLine(prev[lain].inputLine, currentItem.inputLine) : currentItem.inputLine,
+          bacaan: lain !== -1 ? [...(prev[lain].bacaan ?? []), ...bacaan] : currentItem.bacaan,
+        };
+        return prev
+          .map((item, i) => (i === tujuan ? baris : item))
+          .filter((_, i) => (i !== index || lain === -1) && !(i === tujuan && qtyAkhir <= 0));
+      });
     }
 
     setEditingId(null);
@@ -1327,20 +1261,11 @@ function tambahPengganti(item: RbkItem, pengganti: Product) {
   );
 }
 
-// Barang per NB (untuk alias). Jika NB sama muncul 2x, utamakan yang ada stoknya.
-const productsByNb = useMemo(() => {
-  const m = new Map<string, Product>();
-  for (const p of products) {
-    if (!p.nomor_barang) continue;
-    const prev = m.get(p.nomor_barang);
-    if (!prev || ((prev.stock ?? 0) <= 0 && (p.stock ?? 0) > 0)) m.set(p.nomor_barang, p);
-  }
-  return m;
-}, [products]);
-
-// Cache normStr per produk — HARUS di bawah deklarasi normStr & UNIT_RE
-const productNormCache = useMemo(
-  () => new Map(products.map(p => [p.id, normStr(p.name)])),
+// Data barang yang sudah disiapkan untuk pencocokan teks pesanan
+const indeksBarang = useMemo(
+  () => buatIndeks(products, (p) => ({
+    nama: p.name, nb: p.nomor_barang, satuan: p.satuan, stok: p.stock ?? 0, harga: p.price ?? 0,
+  })),
   [products]
 );
 
@@ -1755,9 +1680,7 @@ const productNormCache = useMemo(
                                 key={p.id}
                                 onMouseDown={(e) => {
                                   e.preventDefault();
-                                  setEditProduct(p);
-                                  setEditProductSearch(p.name);
-                                  setShowEditProductDropdown(false);
+                                  pilihProdukEdit(item, p);
                                 }}
                                 className={`p-3 hover:bg-blue-100 cursor-pointer border-b text-sm ${
                                   editProduct?.id === p.id ? "bg-blue-50 font-semibold" : ""
@@ -1768,6 +1691,7 @@ const productNormCache = useMemo(
                                   <span>Harga: Rp {p.price?.toLocaleString()}</span>
                                   {p.gol && <span>Gol: {p.gol}</span>}
                                   {p.pro && <span>Pro: {p.pro}</span>}
+                                  <span>Stok: {p.stock ?? 0}</span>
                                 </div>
                               </div>
                             ))}

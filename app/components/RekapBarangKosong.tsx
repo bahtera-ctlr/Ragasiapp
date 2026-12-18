@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import RbkInputBulk from '@/app/components/RbkInputBulk';
+import { simpanAlias } from '@/lib/cocok-barang';
 import { computeDiscountRate } from '@/lib/cluster-discount';
 
 // Satu permintaan barang kosong (hasil fungsi rbk_daftar)
@@ -312,6 +313,40 @@ export default function RekapBarangKosong() {
     );
   }
 
+  // Salin per outlet (tampilan Semua): permintaan terbuka yang stoknya masih kosong / belum cukup.
+  // Barang yang sama diminta berkali-kali → satu baris, dari permintaan terbaru.
+  const kosongPerOutlet = useMemo(() => {
+    const map = new Map<string, { nama: string; nio: string | null; items: Map<string, RbkRow> }>();
+    if (view !== 'semua') return [];
+    for (const r of filtered) {
+      if (!isOpen(r) || r.ketersediaan === 'ready') continue;
+      const key = r.outlet_nio || r.outlet_name || '-';
+      const o = map.get(key) ?? { nama: r.outlet_name || '-', nio: r.outlet_nio, items: new Map() };
+      const kb = r.nomor_barang || namaBarang(r).trim().toLowerCase();
+      const lama = o.items.get(kb);
+      if (!lama || r.created_at > lama.created_at) o.items.set(kb, r);
+      map.set(key, o);
+    }
+    return Array.from(map.values())
+      .map((o) => ({ ...o, items: Array.from(o.items.values()).sort((a, b) => namaBarang(a).localeCompare(namaBarang(b))) }))
+      .sort((a, b) => a.nama.localeCompare(b.nama));
+  }, [filtered, view]);
+
+  /** Jumlah yang diminta; stok yang ada tapi belum cukup ditandai "stok terbatas" */
+  function teksKosong(r: RbkRow) {
+    const qty = r.qty_input ? ` — ${Number(r.qty_input).toLocaleString('id-ID')} ${r.satuan_input || ''}`.trimEnd() : '';
+    return `${qty}${r.ketersediaan === 'stok_kurang' ? ' (stok terbatas)' : ''}`;
+  }
+
+  function salinKosong(o: (typeof kosongPerOutlet)[number]) {
+    const lines = o.items.map((r, i) => `${i + 1}. ${namaBarang(r)}${teksKosong(r)}`);
+    const text = `Halo ${o.nama} 🙏\nMohon maaf, barang pesanan berikut saat ini masih *KOSONG*:\n${lines.join('\n')}\n\nAkan kami kabari kembali begitu stok tersedia. Terima kasih 🙏`;
+    navigator.clipboard.writeText(text).then(
+      () => setNotice(`Daftar barang kosong untuk ${o.nama} disalin`),
+      () => setNotice('Gagal menyalin')
+    );
+  }
+
   // Usulan pengadaan NSKU: dikelompokkan per NSKU tetap (semua status dalam periode),
   // termasuk permintaan yang NSKU-nya sudah dihubungkan ke NB.
   const nskuGroups = useMemo(() => {
@@ -387,7 +422,14 @@ export default function RekapBarangKosong() {
     }
     setKoreksiId(null);
     setKoreksiCari('');
-    setNotice(`Dihubungkan ke ${p.nama_barang}`);
+    // Sistem belajar: koreksi di RBK juga dipakai untuk membaca pesanan berikutnya
+    const tulisan = r.input_line || (r.input_name ? `${r.input_name} ${r.qty_input ?? 1} ${r.satuan_input ?? ''}`.trim() : '');
+    const ingat = r.input_name && r.input_name !== r.nama_barang ? await simpanAlias(r.input_name, tulisan, p.id) : null;
+    setNotice(
+      !ingat ? `Dihubungkan ke ${p.nama_barang}`
+        : ingat.error ? `Dihubungkan ke ${p.nama_barang}, tapi tidak bisa diingat: ${ingat.error}`
+        : `Dihubungkan ke ${p.nama_barang}. Diingat: "${tulisan}"`
+    );
     load();
   }
 
@@ -463,10 +505,10 @@ export default function RekapBarangKosong() {
           ↩ Buka lagi
         </button>
       )}
-      {r.match_status !== 'teridentifikasi' && (
+      {(r.match_status !== 'teridentifikasi' || (isOpen(r) && r.input_line)) && (
         <button onClick={() => { setKoreksiId(koreksiId === r.id ? null : r.id); setKoreksiCari(r.input_name || ''); }}
           className="text-xs px-2 py-2.5 sm:px-2.5 sm:py-1.5 rounded border border-purple-400 bg-white text-purple-700 hover:bg-purple-50">
-          🔍 Pilih barang
+          {r.match_status === 'teridentifikasi' ? '🔄 Ganti barang' : '🔍 Pilih barang'}
         </button>
       )}
       <button onClick={() => bukaRiwayat(r.id)}
@@ -714,6 +756,33 @@ export default function RekapBarangKosong() {
             <span>{filtered.length.toLocaleString('id-ID')} permintaan · {tglLabel(dari)} – {tglLabel(sampai)}</span>
 
           </div>
+          {cari.trim() && kosongPerOutlet.length > 0 && (
+            <div className="bg-orange-50 border border-orange-300 rounded-lg p-3 space-y-2">
+              <div className="text-sm font-semibold text-orange-900">📋 Salin info barang kosong untuk outlet</div>
+              {kosongPerOutlet.slice(0, 20).map((o) => (
+                <div key={o.nio || o.nama} className="bg-white border border-orange-200 rounded-lg p-2.5">
+                  <div className="flex justify-between items-start gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium text-gray-800 break-words">{o.nama}</div>
+                      <div className="text-xs text-gray-500">{o.nio || '-'} · {o.items.length} barang kosong</div>
+                    </div>
+                    <button onClick={() => salinKosong(o)}
+                      className="shrink-0 px-3 py-2 rounded-lg bg-orange-600 text-white text-sm font-semibold hover:bg-orange-700">
+                      📋 Copy
+                    </button>
+                  </div>
+                  <ul className="mt-1.5 text-xs text-gray-700 space-y-0.5">
+                    {o.items.map((r) => (
+                      <li key={r.id}>• {namaBarang(r)}<span className="text-gray-500">{teksKosong(r)}</span></li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+              {kosongPerOutlet.length > 20 && (
+                <div className="text-xs text-gray-500">Ada {kosongPerOutlet.length} outlet. Ketik nama outlet lebih spesifik.</div>
+              )}
+            </div>
+          )}
           {filtered.length === 0 ? (
             <div className="text-center text-gray-500 py-8 bg-white border border-gray-300 rounded-lg">Tidak ada permintaan pada filter ini.</div>
           ) : (
