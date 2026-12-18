@@ -162,12 +162,28 @@ function SearchableSelectMkt({
   );
 }
 
+const MENU_TAB = [
+  { key: 'sales', label: 'Sales Pending', icon: '🕒' },
+  { key: 'invoices', label: 'Invoices', icon: '🧾' },
+  { key: 'barang-kosong', label: 'Barang Kosong', icon: '📋' },
+  { key: 'pengajuan-diskon', label: 'Pengajuan Diskon', icon: '💰' },
+  { key: 'pengajuan-limit', label: 'Limit', icon: '📊' },
+  { key: 'data-outlet', label: 'Outlet', icon: '🏪' },
+  { key: 'historis-pengambilan', label: 'Historis', icon: '📈' },
+  { key: 'report-sales', label: 'Report Sales', icon: '📊' },
+  { key: 'cek-faktur', label: 'Cek Faktur', icon: '🔎' },
+  { key: 'daftar-harga', label: 'Daftar Harga', icon: '💵' },
+] as const;
+
 export default function MarketingDashboard() {
   const router = useRouter();
   const { user, userProfile, loading } = useAuth();
   const { hasAccess } = useRoleCheck(['marketing', 'super_admin']);
 
   const [tab, setTab] = useState<'sales' | 'invoices' | 'pengajuan-diskon' | 'pengajuan-limit' | 'data-outlet' | 'historis-pengambilan' | 'report-sales' | 'cek-faktur' | 'daftar-harga' | 'barang-kosong'>('sales');
+  // Menu samping: laci di HP (tertutup awalnya), kolom di layar lebar (terbuka awalnya)
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuDesktop, setMenuDesktop] = useState(true);
   const [pendingInvoices, setPendingInvoices] = useState<MarketingInvoice[]>([]);
   const [invoices, setInvoices] = useState<MarketingInvoice[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -826,73 +842,96 @@ Terima kasih!
 
   return (
     <div className="min-h-screen bg-black text-white">
-      {/* Header */}
-      <header className="bg-gray-900 border-b border-gray-800 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex justify-between items-center">
-          <div>
-            <h1 className="text-lg sm:text-2xl font-bold leading-tight">Marketing Dashboard</h1>
-            <p className="text-gray-400 text-xs sm:text-sm hidden sm:block">Sales & Invoice Management</p>
+      {/* Header: tombol menu (kiri), judul tab aktif, logout (ikon) */}
+      <header className="bg-gray-900 border-b border-gray-800 sticky top-0 z-30">
+        <div className="px-3 sm:px-6 py-2.5 sm:py-3 flex items-center gap-3">
+          <button
+            onClick={() => {
+              // Layar lebar: sembunyikan/tampilkan kolom menu. HP: buka/tutup laci menu.
+              if (window.matchMedia('(min-width: 1024px)').matches) setMenuDesktop((v) => !v);
+              else setMenuOpen((v) => !v);
+            }}
+            aria-label="Buka/tutup menu"
+            className="p-2 -ml-1 rounded-lg text-gray-300 hover:bg-gray-800 hover:text-white"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-6 h-6">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-base sm:text-xl font-bold leading-tight truncate">{MENU_TAB.find((m) => m.key === tab)?.label ?? 'Marketing'}</h1>
+            <p className="text-gray-400 text-[11px] sm:text-xs leading-tight">Marketing Dashboard</p>
           </div>
           <button
             onClick={handleLogout}
-            className="bg-red-600 hover:bg-red-700 text-white font-medium py-1.5 sm:py-2 px-3 sm:px-4 rounded-lg text-sm"
+            aria-label="Logout"
+            title="Logout"
+            className="p-2 rounded-lg text-red-400 hover:bg-red-600 hover:text-white"
           >
-            Logout
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <path d="M16 17l5-5-5-5" />
+              <path d="M21 12H9" />
+            </svg>
           </button>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-8">
-        {/* Tabs — geser ke samping di HP, melipat ke baris berikutnya di layar lebar */}
-        <div className="flex gap-1.5 sm:gap-2 mb-4 sm:mb-8 overflow-x-auto sm:overflow-visible sm:flex-wrap pb-1 -mx-3 px-3 sm:mx-0 sm:px-0 scrollbar-hide">
-          {([
-            { key: 'sales', label: 'Sales Pending', color: 'blue' },
-            { key: 'invoices', label: 'Invoices', color: 'blue' },
-            { key: 'barang-kosong', label: '📋 Barang Kosong', color: 'green' },
-            { key: 'pengajuan-diskon', label: '💰 Pengajuan Diskon', color: 'purple' },
-            { key: 'pengajuan-limit', label: '📊 Limit', color: 'purple' },
-            { key: 'data-outlet', label: '🏪 Outlet', color: 'purple' },
-            { key: 'historis-pengambilan', label: '📈 Historis', color: 'purple' },
-            { key: 'report-sales', label: '📊 Report Sales', color: 'green' },
-            { key: 'cek-faktur', label: '🧾 Cek Faktur', color: 'green' },
-            { key: 'daftar-harga', label: '💵 Daftar Harga', color: 'green' },
-          ] as const).map(({ key, label, color }) => (
-            <button
-              key={key}
-              onClick={() => setTab(key)}
-              className={`flex-shrink-0 py-2 px-3 sm:px-4 rounded-lg font-medium text-sm transition-colors whitespace-nowrap ${
-                tab === key
-                  ? color === 'blue' ? 'bg-blue-600 text-white' : color === 'green' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
-                  : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      {/* Latar gelap saat menu terbuka di HP */}
+      {menuOpen && (
+        <div className="fixed inset-0 bg-black/60 z-30 lg:hidden" onClick={() => setMenuOpen(false)} />
+      )}
 
-        {/* Action Buttons */}
-        <div className="grid grid-cols-2 sm:flex gap-2 mb-4 sm:mb-8">
-          <button
-            onClick={() => router.push('/sales')}
-            className="py-2 px-3 sm:px-4 rounded-lg font-medium text-sm bg-green-600 hover:bg-green-700 text-white transition-colors text-center"
-          >
-            + Sales Order Baru
-          </button>
-          <button
-            onClick={() => router.push('/ai-assistant')}
-            className="py-2 px-3 sm:px-4 rounded-lg font-medium text-sm bg-purple-600 hover:bg-purple-700 text-white transition-colors text-center"
-          >
-            🤖 Si Joni
-          </button>
-          <button
-            onClick={() => router.push(userProfile?.role === 'super_admin' ? '/admin-super' : '/dashboard')}
-            className={`py-2 px-3 sm:px-4 rounded-lg font-medium text-sm text-white transition-colors text-center ${userProfile?.role === 'super_admin' ? 'bg-yellow-700 hover:bg-yellow-600' : 'bg-gray-700 hover:bg-gray-600'}`}
-          >
-            {userProfile?.role === 'super_admin' ? '← Super Admin' : '← Dashboard'}
-          </button>
-        </div>
+      <div className="flex">
+        {/* Menu samping kiri: laci di HP, kolom yang bisa disembunyikan di layar lebar */}
+        <aside
+          className={`fixed lg:sticky top-0 lg:top-16 lg:self-start left-0 z-40 lg:z-10 h-full lg:h-[calc(100vh-4rem)] w-64 shrink-0 bg-gray-900 border-r border-gray-800 overflow-y-auto transition-transform duration-200
+            ${menuOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 ${menuDesktop ? 'lg:block' : 'lg:hidden'}`}
+        >
+          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800 lg:hidden">
+            <span className="font-bold">Menu</span>
+            <button onClick={() => setMenuOpen(false)} aria-label="Tutup menu" className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-800 hover:text-white text-xl leading-none">✕</button>
+          </div>
+          <nav className="p-2 space-y-0.5">
+            {MENU_TAB.map(({ key, label, icon }) => (
+              <button
+                key={key}
+                onClick={() => { setTab(key); setMenuOpen(false); }}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-left transition-colors ${
+                  tab === key ? 'bg-blue-600 text-white' : 'text-gray-300 hover:bg-gray-800'
+                }`}
+              >
+                <span className="w-5 text-center">{icon}</span>
+                {label}
+              </button>
+            ))}
+            <div className="my-2 border-t border-gray-800" />
+            <button
+              onClick={() => router.push('/ai-assistant')}
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-left text-purple-300 hover:bg-gray-800"
+            >
+              <span className="w-5 text-center">🤖</span>
+              Si Joni
+            </button>
+            <button
+              onClick={() => router.push(userProfile?.role === 'super_admin' ? '/admin-super' : '/dashboard')}
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-left text-gray-300 hover:bg-gray-800"
+            >
+              <span className="w-5 text-center">←</span>
+              {userProfile?.role === 'super_admin' ? 'Super Admin' : 'Dashboard'}
+            </button>
+          </nav>
+        </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 min-w-0 max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6">
+        {/* Tombol utama */}
+        <button
+          onClick={() => router.push('/sales')}
+          className="w-full sm:w-auto mb-4 sm:mb-6 py-2.5 px-4 rounded-lg font-semibold text-sm bg-green-600 hover:bg-green-700 text-white transition-colors"
+        >
+          + Sales Order Baru
+        </button>
 
         {/* Sales Orders Tab (Pending Invoices) */}
         {tab === 'sales' && (
@@ -1760,6 +1799,7 @@ Terima kasih!
           </div>
         )}
       </main>
+      </div>
 
       {/* Pengajuan Diskon Modal */}
       {showDiscountRequestModal && (
