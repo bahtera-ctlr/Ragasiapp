@@ -1258,6 +1258,68 @@ const filteredProducts = useMemo(() => {
   return matched.slice(0, 80); // batas render dropdown
 }, [products, productSearch]);
 
+// Kunci komposisi (sama dengan Si Joni): huruf kecil, tanpa akhiran "(GEN)", spasi dirapikan.
+// Forte / Pot tetap berbeda karena teksnya berbeda.
+const kunciKomposisi = (k: string | null | undefined) =>
+  (k || '').trim().replace(/\s*\(\s*gen\s*\)\s*$/i, '').replace(/\s+/g, ' ').toLowerCase();
+
+// Barang aktif (punya HJR) yang stoknya ready, dikelompokkan per komposisi — untuk saran pengganti di RBK
+const readyByKomposisi = useMemo(() => {
+  const m = new Map<string, Product[]>();
+  for (const p of products) {
+    if ((p.stock ?? 0) <= 0 || (p.price ?? 0) <= 0) continue;
+    const key = kunciKomposisi(p.komposisi);
+    if (!key) continue;
+    const list = m.get(key) ?? [];
+    list.push(p);
+    m.set(key, list);
+  }
+  for (const list of m.values()) list.sort((a, b) => (b.stock ?? 0) - (a.stock ?? 0));
+  return m;
+}, [products]);
+
+/** Kekuatan dosis dari nama barang, mis. "300MG", "5%", "125MG/5ML" → dirapikan untuk dibandingkan */
+const kekuatanDosis = (nama: string) =>
+  (nama.match(/\d+(?:[.,]\d+)?\s*(?:mg|mcg|g|gr|gram|ml|%|iu)(?:\s*\/\s*\d*(?:[.,]\d+)?\s*(?:ml|g|gr))?/gi) ?? [])
+    .map((t) => t.toLowerCase().replace(/\s+/g, '').replace(',', '.').replace(/gram|gr/, 'g'))
+    .join('+');
+
+/** Saran pengganti: komposisi sama, stok ready (dikurangi yang sudah di keranjang), bukan barang itu sendiri */
+function saranPengganti(product: Product | null): { product: Product; sisa: number; dosisBeda: boolean }[] {
+  if (!product) return [];
+  const key = kunciKomposisi(product.komposisi);
+  if (!key) return [];
+  const kuatAsli = kekuatanDosis(product.name);
+  // Urutan: kekuatan dosis sama (mis. 300MG / 5%) → bukan barang ED → stok terbanyak
+  const skor = (p: Product) => (kuatAsli && kekuatanDosis(p.name) === kuatAsli ? 0 : 2) + (/^ED\d/i.test(p.name) ? 1 : 0);
+  return (readyByKomposisi.get(key) ?? [])
+    .filter((p) => p.id !== product.id && p.nomor_barang !== product.nomor_barang)
+    .sort((a, b) => skor(a) - skor(b) || (b.stock ?? 0) - (a.stock ?? 0))
+    .map((p) => ({
+      product: p,
+      dosisBeda: !!kuatAsli && !!kekuatanDosis(p.name) && kekuatanDosis(p.name) !== kuatAsli,
+      sisa: (p.stock ?? 0) - cart.filter((c) => !c.isCustom && c.product?.id === p.id).reduce((s, c) => s + c.qty, 0),
+    }))
+    .filter((x) => x.sisa > 0)
+    .slice(0, 5);
+}
+
+/** Masukkan barang pengganti ke keranjang. Barang asli TETAP dicatat di RBK. */
+function tambahPengganti(item: RbkItem, pengganti: Product) {
+  const qtyMinta = item.unitType === 'box' ? item.qty * (pengganti.isi_box || 1) : item.qty;
+  const inCart = cart.filter((c) => !c.isCustom && c.product?.id === pengganti.id).reduce((s, c) => s + c.qty, 0);
+  const take = Math.min(qtyMinta, Math.max(0, (pengganti.stock ?? 0) - inCart));
+  if (take <= 0) {
+    showNotification("Stok barang pengganti tidak cukup", "error");
+    return;
+  }
+  addProductToCart(pengganti, take, `pengganti ${item.product?.name ?? item.inputName}${item.inputLine ? ` (${item.inputLine})` : ''}`);
+  showNotification(
+    `${pengganti.name} x ${take} masuk keranjang${take < qtyMinta ? ` (stok hanya cukup ${take} dari ${qtyMinta})` : ''}. ${item.product?.name ?? 'Barang asli'} tetap dicatat di RBK.`,
+    "success"
+  );
+}
+
 // Barang per NB (untuk alias). Jika NB sama muncul 2x, utamakan yang ada stoknya.
 const productsByNb = useMemo(() => {
   const m = new Map<string, Product>();
@@ -1967,6 +2029,30 @@ const productNormCache = useMemo(
                 </span>
               </div>
             </div>
+
+            {item.product && !fixing && (() => {
+              const saran = saranPengganti(item.product);
+              if (saran.length === 0) return null;
+              return (
+                <div className="mt-2 rounded-lg bg-green-50 border border-green-200 p-2">
+                  <div className="text-xs font-semibold text-green-800 mb-1.5">💊 Pengganti (komposisi sama, stok ready) — klik untuk masuk keranjang:</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {saran.map(({ product: sp, sisa, dosisBeda }) => (
+                      <button
+                        key={sp.id}
+                        type="button"
+                        onClick={() => tambahPengganti(item, sp)}
+                        className="text-left px-2 py-1 rounded bg-white border border-green-300 text-xs text-gray-800 hover:bg-green-100"
+                      >
+                        <span className="font-semibold">{sp.name}</span>
+                        {dosisBeda && <span className="ml-1 text-[10px] px-1 rounded bg-orange-100 text-orange-700">⚠ dosis beda</span>}
+                        <span className="text-gray-500"> · stok {sisa.toLocaleString('id-ID')} · Rp {sp.price.toLocaleString('id-ID')}{sp.satuan ? `/${sp.satuan}` : ''}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             {unidentified && item.suggestions && item.suggestions.length > 0 && !fixing && (
               <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
