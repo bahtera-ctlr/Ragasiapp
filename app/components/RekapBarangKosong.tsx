@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import RbkInputBulk from '@/app/components/RbkInputBulk';
+import { computeDiscountRate } from '@/lib/cluster-discount';
 
 // Satu permintaan barang kosong (hasil fungsi rbk_daftar)
 type RbkRow = {
@@ -253,27 +254,53 @@ export default function RekapBarangKosong() {
       .sort((a, b) => a.nama.localeCompare(b.nama));
   }, [followUp]);
 
-  // Harga terkini (HJR) dari Data Barang untuk barang yang ready
-  const [hargaMap, setHargaMap] = useState<Record<string, { hjr: number | null; satuan: string | null }>>({});
+  // Harga sesuai cluster outlet: HJR + data diskon barang dari Data Barang, cluster dari Data Outlet
+  type InfoHarga = { hjr: number | null; satuan: string | null; gol: string | null; pro: string | null; isiBox: number | null };
+  const [hargaMap, setHargaMap] = useState<Record<string, InfoHarga>>({});
+  const [clusterMap, setClusterMap] = useState<Record<string, string | null>>({});
   useEffect(() => {
     const ids = Array.from(new Set(readyPerOutlet.flatMap((o) => o.items.map((r) => r.product_id)).filter(Boolean) as string[]))
       .filter((id) => !(id in hargaMap));
     if (ids.length === 0) return;
     (async () => {
-      const baru: Record<string, { hjr: number | null; satuan: string | null }> = {};
-      for (const id of ids) baru[id] = { hjr: null, satuan: null };
+      const baru: Record<string, InfoHarga> = {};
+      for (const id of ids) baru[id] = { hjr: null, satuan: null, gol: null, pro: null, isiBox: null };
       for (let i = 0; i < ids.length; i += 200) {
-        const { data } = await supabase.from('products').select('id,harga_jual_ragasi,satuan').in('id', ids.slice(i, i + 200));
-        for (const p of data ?? []) baru[p.id] = { hjr: p.harga_jual_ragasi != null ? Number(p.harga_jual_ragasi) : null, satuan: p.satuan };
+        const { data } = await supabase.from('products')
+          .select('id,harga_jual_ragasi,satuan,golongan_barang,program,isi_box').in('id', ids.slice(i, i + 200));
+        for (const p of data ?? []) baru[p.id] = {
+          hjr: p.harga_jual_ragasi != null ? Number(p.harga_jual_ragasi) : null,
+          satuan: p.satuan, gol: p.golongan_barang, pro: p.program,
+          isiBox: p.isi_box != null ? Number(p.isi_box) : null,
+        };
       }
       setHargaMap((prev) => ({ ...prev, ...baru }));
     })();
   }, [readyPerOutlet, hargaMap]);
+  useEffect(() => {
+    const ids = Array.from(new Set(readyPerOutlet.flatMap((o) => o.items.map((r) => r.outlet_id)).filter(Boolean) as string[]))
+      .filter((id) => !(id in clusterMap));
+    if (ids.length === 0) return;
+    (async () => {
+      const baru: Record<string, string | null> = {};
+      for (const id of ids) baru[id] = null;
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data } = await supabase.from('outlets').select('id,cluster').in('id', ids.slice(i, i + 200));
+        for (const o of data ?? []) baru[o.id] = o.cluster ?? null;
+      }
+      setClusterMap((prev) => ({ ...prev, ...baru }));
+    })();
+  }, [readyPerOutlet, clusterMap]);
 
+  /** Harga per satuan kecil setelah diskon cluster outlet (rumus sama dengan Sales Order), untuk qty yang diminta */
   function teksHarga(r: RbkRow) {
     const h = r.product_id ? hargaMap[r.product_id] : undefined;
     if (!h || !h.hjr) return '';
-    return ` — Rp ${h.hjr.toLocaleString('id-ID')}${h.satuan ? `/${h.satuan}` : ''}`;
+    const cluster = r.outlet_id ? clusterMap[r.outlet_id] ?? null : null;
+    const qty = Math.max(1, Number(r.qty_dasar ?? r.qty_input ?? 1));
+    const diskon = computeDiscountRate(cluster, h.gol, h.pro, h.hjr * qty, { qty, isiBox: h.isiBox, satuan: h.satuan });
+    const net = Math.round(h.hjr * (1 - diskon / 100));
+    return ` — Rp ${net.toLocaleString('id-ID')}${h.satuan ? `/${h.satuan}` : ''}`;
   }
 
   function salinOutlet(o: (typeof readyPerOutlet)[number]) {

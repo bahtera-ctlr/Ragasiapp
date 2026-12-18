@@ -1285,7 +1285,8 @@ const kekuatanDosis = (nama: string) =>
     .join('+');
 
 /** Saran pengganti: komposisi sama, stok ready (dikurangi yang sudah di keranjang), bukan barang itu sendiri */
-function saranPengganti(product: Product | null): { product: Product; sisa: number; dosisBeda: boolean }[] {
+function saranPengganti(item: RbkItem): { product: Product; sisa: number; dosisBeda: boolean; diskon: number; hargaNet: number }[] {
+  const product = item.product;
   if (!product) return [];
   const key = kunciKomposisi(product.komposisi);
   if (!key) return [];
@@ -1301,7 +1302,13 @@ function saranPengganti(product: Product | null): { product: Product; sisa: numb
       sisa: (p.stock ?? 0) - cart.filter((c) => !c.isCustom && c.product?.id === p.id).reduce((s, c) => s + c.qty, 0),
     }))
     .filter((x) => x.sisa > 0)
-    .slice(0, 5);
+    .slice(0, 5)
+    .map((x) => {
+      // Harga sesuai cluster outlet & qty yang akan masuk keranjang (sama dengan rumus keranjang)
+      const qtyMinta = item.unitType === 'box' ? item.qty * (x.product.isi_box || 1) : item.qty;
+      const diskon = getDiscount(selectedOutlet?.cluster ?? null, x.product, Math.max(1, Math.min(qtyMinta, x.sisa)));
+      return { ...x, diskon, hargaNet: Math.round(x.product.price * (1 - diskon / 100)) };
+    });
 }
 
 /** Masukkan barang pengganti ke keranjang. Barang asli TETAP dicatat di RBK. */
@@ -2031,13 +2038,13 @@ const productNormCache = useMemo(
             </div>
 
             {item.product && !fixing && (() => {
-              const saran = saranPengganti(item.product);
+              const saran = saranPengganti(item);
               if (saran.length === 0) return null;
               return (
                 <div className="mt-2 rounded-lg bg-green-50 border border-green-200 p-2">
                   <div className="text-xs font-semibold text-green-800 mb-1.5">💊 Pengganti (komposisi sama, stok ready) — klik untuk masuk keranjang:</div>
                   <div className="flex flex-wrap gap-1.5">
-                    {saran.map(({ product: sp, sisa, dosisBeda }) => (
+                    {saran.map(({ product: sp, sisa, dosisBeda, hargaNet }) => (
                       <button
                         key={sp.id}
                         type="button"
@@ -2046,7 +2053,7 @@ const productNormCache = useMemo(
                       >
                         <span className="font-semibold">{sp.name}</span>
                         {dosisBeda && <span className="ml-1 text-[10px] px-1 rounded bg-orange-100 text-orange-700">⚠ dosis beda</span>}
-                        <span className="text-gray-500"> · stok {sisa.toLocaleString('id-ID')} · Rp {sp.price.toLocaleString('id-ID')}{sp.satuan ? `/${sp.satuan}` : ''}</span>
+                        <span className="text-gray-500"> · stok {sisa.toLocaleString('id-ID')} · Rp {hargaNet.toLocaleString('id-ID')}{sp.satuan ? `/${sp.satuan}` : ''}</span>
                       </button>
                     ))}
                   </div>
