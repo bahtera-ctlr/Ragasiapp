@@ -46,7 +46,13 @@ type CartItem = {
   discount: number;
   subtotal: number;
   isCustom?: boolean;
+  /** Tulisan asli dari teks bulk (mis. "titan 4 box") — hanya untuk dibaca ME, tidak ikut ke invoice */
+  inputLine?: string;
 };
+
+/** Gabungkan tulisan asli bila barang yang sama muncul lebih dari sekali di teks */
+const gabungInputLine = (a?: string, b?: string) =>
+  !a ? b : !b || a.split(' + ').includes(b) ? a : `${a} + ${b}`;
 
 /** Barang kosong yang akan dicatat ke Rekap Barang Kosong (RBK) saat Post Order. */
 type RbkItem = {
@@ -494,8 +500,8 @@ function handleBulkAdd() {
 
   // Kumpulkan semua item dalam urutan yang sama seperti teks bulk
   type BulkCartItem =
-    | { isCustom: false; product: NonNullable<typeof products[0]>; qty: number }
-    | { isCustom: true; customName: string; qty: number };
+    | { isCustom: false; product: NonNullable<typeof products[0]>; qty: number; inputLine: string }
+    | { isCustom: true; customName: string; qty: number; inputLine: string };
 
   const orderedItems: BulkCartItem[] = [];
 
@@ -552,7 +558,7 @@ function handleBulkAdd() {
       const available = Math.max(0, (product.stock ?? 0) - qtyInCart(product.id));
       const take = Math.min(qtyBase, available);
       if (take > 0) {
-        orderedItems.push({ isCustom: false, product, qty: take });
+        orderedItems.push({ isCustom: false, product, qty: take, inputLine: line.trim() });
         usedInBatch.set(product.id, (usedInBatch.get(product.id) ?? 0) + take);
         successCount++;
       }
@@ -612,11 +618,24 @@ function handleBulkAdd() {
           const newQty = existing.qty + item.qty;
           const newDiscount = getDiscount(selectedOutlet.cluster, item.product, newQty);
           const newSubtotal = newQty * (item.product.price - (item.product.price * newDiscount) / 100);
-          updatedPrev[existingIdx] = { ...existing, qty: newQty, discount: newDiscount, subtotal: newSubtotal };
+          updatedPrev[existingIdx] = {
+            ...existing, qty: newQty, discount: newDiscount, subtotal: newSubtotal,
+            inputLine: gabungInputLine(existing.inputLine, item.inputLine),
+          };
         } else {
+          const appendIdx = toAppend.findIndex((c) => !c.isCustom && c.product?.id === item.product.id);
+          if (appendIdx !== -1) {
+            // Barang sama muncul dua kali di teks yang sama → gabung
+            const ex = toAppend[appendIdx];
+            const newQty = ex.qty + item.qty;
+            const discount = getDiscount(selectedOutlet.cluster, item.product, newQty);
+            const subtotal = newQty * (item.product.price - (item.product.price * discount) / 100);
+            toAppend[appendIdx] = { ...ex, qty: newQty, discount, subtotal, inputLine: gabungInputLine(ex.inputLine, item.inputLine) };
+            continue;
+          }
           const discount = getDiscount(selectedOutlet.cluster, item.product, item.qty);
           const subtotal = item.qty * (item.product.price - (item.product.price * discount) / 100);
-          toAppend.push({ product: item.product, qty: item.qty, discount, subtotal });
+          toAppend.push({ product: item.product, qty: item.qty, discount, subtotal, inputLine: item.inputLine });
         }
       } else {
         toAppend.push({
@@ -627,6 +646,7 @@ function handleBulkAdd() {
           discount: 0,
           subtotal: 0,
           isCustom: true,
+          inputLine: item.inputLine,
         });
       }
     }
@@ -750,7 +770,7 @@ function fixRbkProduct(lineNo: number, product: Product) {
 }
 
 /** Tambah ke keranjang dengan menggabung barang yang sama (diskon dihitung ulang). */
-function addProductToCart(product: Product, addQty: number) {
+function addProductToCart(product: Product, addQty: number, inputLine?: string) {
   if (!selectedOutlet || addQty <= 0) return;
   setCart((prev) => {
     const idx = prev.findIndex((c) => !c.isCustom && c.product?.id === product.id);
@@ -758,11 +778,11 @@ function addProductToCart(product: Product, addQty: number) {
       const newQty = prev[idx].qty + addQty;
       const discount = getDiscount(selectedOutlet.cluster, product, newQty);
       const subtotal = newQty * (product.price - (product.price * discount) / 100);
-      return prev.map((c, i) => (i === idx ? { ...c, qty: newQty, discount, subtotal } : c));
+      return prev.map((c, i) => (i === idx ? { ...c, qty: newQty, discount, subtotal, inputLine: gabungInputLine(c.inputLine, inputLine) } : c));
     }
     const discount = getDiscount(selectedOutlet.cluster, product, addQty);
     const subtotal = addQty * (product.price - (product.price * discount) / 100);
-    return [...prev, { product, qty: addQty, discount, subtotal }];
+    return [...prev, { product, qty: addQty, discount, subtotal, inputLine }];
   });
 }
 
@@ -778,7 +798,7 @@ function moveRbkToCart(item: RbkItem) {
     showNotification("Stok barang ini tidak cukup untuk dipindah ke keranjang", "error");
     return;
   }
-  addProductToCart(product, take);
+  addProductToCart(product, take, item.source === 'bulk' ? item.inputLine : undefined);
   if (take < qtyBase) {
     setRbkItems((prev) =>
       prev.map((r) =>
@@ -1565,6 +1585,9 @@ const productNormCache = useMemo(
           {itemName} x {item.qty}
           {item.isCustom && <span className="ml-2 text-xs bg-yellow-200 px-2 py-1 rounded">Custom</span>}
         </div>
+        {item.inputLine && (
+          <div className="text-xs text-gray-500 italic break-words">dari teks: {item.inputLine}</div>
+        )}
         {!item.isCustom && (
           <div className="text-sm text-gray-500 flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
             {itemGol && <span>Gol: <span className="font-medium text-gray-700">{itemGol}</span></span>}
