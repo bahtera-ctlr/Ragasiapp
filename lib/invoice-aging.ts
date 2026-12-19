@@ -260,7 +260,8 @@ export async function getAllInvoiceAging() {
         .from('invoice_aging')
         .select('*', { count: 'exact' })
         .range(from, to)
-        .order('tgl_japo', { ascending: true });
+        .order('tgl_japo', { ascending: true })
+        .order('id'); // pembeda, supaya faktur tidak terlewat/dobel antar halaman
 
       if (error) {
         throw new Error(error.message);

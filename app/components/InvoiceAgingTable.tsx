@@ -10,6 +10,8 @@ import {
   computeHariOverdue,
 } from '@/lib/invoice-aging';
 import { exportInvoiceAgingToCSV } from '@/lib/export';
+import { waktuDb } from '@/lib/waktu';
+import RincianTagihan from '@/app/components/RincianTagihan';
 
 type Option = { value: string; label: string };
 
@@ -33,6 +35,15 @@ const selectStyles: StylesConfig<Option, false> = {
     cursor: 'pointer',
   }),
 };
+
+/** Tanggal WIB (YYYY-MM-DD), `tambah` hari dari sekarang */
+function tanggalWib(tambah = 0) {
+  return new Date(Date.now() + tambah * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+}
+function akhirBulan() {
+  const [y, m] = tanggalWib().split('-').map(Number);
+  return `${y}-${String(m).padStart(2, '0')}-${new Date(y, m, 0).getDate()}`;
+}
 
 function formatTanggal(iso?: string) {
   if (!iso) return '-';
@@ -58,6 +69,8 @@ export default function InvoiceAgingTable({
 
   const [filterOutlet, setFilterOutlet] = useState<Option | null>(null);
   const [filterSales, setFilterSales] = useState<Option | null>(null);
+  const [sampai, setSampai] = useState(''); // jatuh tempo sampai dengan (YYYY-MM-DD), kosong = semua
+  const [bukaRincian, setBukaRincian] = useState(false);
   const [page, setPage] = useState(1);
 
   const fetchData = async () => {
@@ -113,9 +126,17 @@ export default function InvoiceAgingTable({
     return rows.filter(r => {
       if (filterOutlet && r.nama_outlet !== filterOutlet.value) return false;
       if (filterSales && r.sales !== filterSales.value) return false;
+      // Termasuk yang sudah lewat jatuh tempo, karena tetap harus dibayar
+      if (sampai && (!r.tgl_japo || r.tgl_japo > sampai)) return false;
       return true;
     });
-  }, [rows, filterOutlet, filterSales]);
+  }, [rows, filterOutlet, filterSales, sampai]);
+
+  // Rincian untuk outlet: semua fakturnya, tidak terpengaruh filter Sales
+  const rincianRows = useMemo(
+    () => rows.filter(r => r.nama_outlet === filterOutlet?.value && !!sampai && !!r.tgl_japo && r.tgl_japo <= sampai),
+    [rows, filterOutlet, sampai]
+  );
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / ITEMS_PER_PAGE));
   const paginatedRows = useMemo(() => {
@@ -125,13 +146,13 @@ export default function InvoiceAgingTable({
 
   useEffect(() => {
     setPage(1);
-  }, [filterOutlet, filterSales]);
+  }, [filterOutlet, filterSales, sampai]);
 
   const lastUpdated = useMemo(() => {
     let max: number | null = null;
     rows.forEach(r => {
       if (!r.updated_at) return;
-      const t = new Date(r.updated_at).getTime();
+      const t = waktuDb(r.updated_at).getTime();
       if (max === null || t > max) max = t;
     });
     return max;
@@ -248,6 +269,56 @@ export default function InvoiceAgingTable({
           styles={selectStyles}
         />
       </div>
+
+      <div className="bg-gray-900 border border-gray-800 rounded-lg p-3 mb-4 space-y-3">
+        <div>
+          <label htmlFor="japo-sampai" className="block text-sm font-medium mb-1">Jatuh tempo sampai tanggal</label>
+          <div className="flex gap-2">
+            <input
+              id="japo-sampai"
+              type="date"
+              value={sampai}
+              onChange={(e) => setSampai(e.target.value)}
+              style={{ colorScheme: 'dark' }}
+              className="flex-1 min-w-0 min-h-11 bg-gray-800 border border-gray-700 rounded-lg px-3 text-base text-white"
+            />
+            {sampai && (
+              <button type="button" onClick={() => setSampai('')} className="min-h-11 px-3 rounded-lg border border-gray-700 text-sm text-gray-200 hover:bg-gray-800">
+                Hapus
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2 mt-2">
+            {([['Hari ini', tanggalWib()], ['7 hari lagi', tanggalWib(7)], ['Akhir bulan', akhirBulan()]] as const).map(([label, tgl]) => (
+              <button key={label} type="button" onClick={() => setSampai(tgl)} aria-pressed={sampai === tgl}
+                className={`min-h-10 px-3 rounded-lg text-sm border ${sampai === tgl ? 'bg-blue-600 border-blue-600 text-white' : 'border-gray-700 text-gray-200 hover:bg-gray-800'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setBukaRincian(true)}
+          disabled={!filterOutlet || !sampai || isLoading}
+          className="w-full sm:w-auto min-h-12 px-5 rounded-lg bg-green-700 hover:bg-green-800 text-white font-semibold disabled:opacity-50"
+        >
+          📄 Rincian Tagihan
+        </button>
+        {(!filterOutlet || !sampai) && (
+          <p className="text-sm text-gray-400">Pilih outlet dan tanggal untuk membuat rincian yang bisa dikirim ke outlet.</p>
+        )}
+      </div>
+
+      {bukaRincian && filterOutlet && sampai && (
+        <RincianTagihan
+          outlet={filterOutlet.value}
+          sampai={sampai}
+          rows={rincianRows}
+          dataPer={lastUpdated ? `${new Date(lastUpdated).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })} WIB` : '-'}
+          onTutup={() => setBukaRincian(false)}
+        />
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
         <div className="bg-gray-900 border border-gray-800 rounded-lg p-4">
