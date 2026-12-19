@@ -7,7 +7,8 @@ import { computeDiscountRate } from "@/lib/cluster-discount";
 import NskuPicker from "@/app/components/NskuPicker";
 import { muatNsku, normNsku, type Nsku } from "@/lib/nsku";
 import { limitEfektif } from "@/lib/outlets";
-import { buatIndeks, cocokkanBarang, kunciAlias, muatAlias, simpanAlias, type PetaAlias } from "@/lib/cocok-barang";
+import { cobaUlang, putusJaringan } from "@/lib/jaringan";
+import { buatIndeks, cariBarang, cocokkanBarang, kunciAlias, muatAlias, simpanAlias, type PetaAlias } from "@/lib/cocok-barang";
 
 type Outlet = {
   id: string;
@@ -104,14 +105,12 @@ const [productSearch, setProductSearch] = useState("");
 const [showOutletDropdown, setShowOutletDropdown] = useState(false);
 const [showProductDropdown, setShowProductDropdown] = useState(false);
 const outletRef = useRef<HTMLDivElement>(null)
-const invoiceRef = useRef<HTMLDivElement>(null);
 const [bulkText, setBulkText] = useState("");
 const [editingId, setEditingId] = useState<string | null>(null);
 const [editQty, setEditQty] = useState<number>(1);
 const [editDiscount, setEditDiscount] = useState<number>(0);
 const [editProduct, setEditProduct] = useState<Product | null>(null);
 const [editProductSearch, setEditProductSearch] = useState("");
-const [showEditProductDropdown, setShowEditProductDropdown] = useState(false);
 const [editCustomName, setEditCustomName] = useState("");
 const [editCustomPrice, setEditCustomPrice] = useState<number>(0);
 const [notification, setNotification] = useState<{
@@ -625,11 +624,33 @@ function qtyDasar(b: Bacaan, product: Product): number {
   return b.unitType === 'box' ? b.qty * (product.isi_box || 1) : b.qty;
 }
 
+function bukaEdit(index: number) {
+  const item = cart[index];
+  if (!item) return;
+  setEditingId(`item-${index}`);
+  setEditQty(item.qty);
+  setEditDiscount(item.discount);
+  setEditProduct(null);
+  // Kotak cari dibiarkan kosong: dulu terisi nama barang lama sehingga barang lain tidak muncul
+  setEditProductSearch("");
+  setEditCustomName(item.customName || "");
+  setEditCustomPrice(item.customPrice || 0);
+}
+
+function tutupEdit() {
+  setEditingId(null);
+  setEditProduct(null);
+  setEditProductSearch("");
+  setEditQty(1);
+  setEditDiscount(0);
+  setEditCustomName("");
+  setEditCustomPrice(0);
+}
+
 /** Edit keranjang: barang diganti → hitung ulang jumlah (box → strip) & diskon sesuai barang baru. */
 function pilihProdukEdit(item: CartItem, p: Product) {
   setEditProduct(p);
-  setEditProductSearch(p.name);
-  setShowEditProductDropdown(false);
+  setEditProductSearch("");
   const b = item.bacaan?.length === 1 ? item.bacaan[0] : undefined;
   // Hanya bila jumlahnya masih asli dari teks pesanan (belum diubah manual / dipotong stok)
   const qtyBaru = b && item.product && editQty === qtyDasar(b, item.product) ? qtyDasar(b, p) : editQty;
@@ -936,13 +957,7 @@ function handleAddItem() {
       });
     }
 
-    setEditingId(null);
-    setEditProduct(null);
-    setEditProductSearch("");
-    setEditQty(1);
-    setEditDiscount(0);
-    setEditCustomName("");
-    setEditCustomPrice(0);
+    tutupEdit();
   }
 
   // SUBMIT ORDER
@@ -965,7 +980,7 @@ function handleAddItem() {
   /** Catat barang kosong ke RBK. Aman diulang: kunci batch + nomor baris. */
   async function catatRbk(outletId: string, orderId: string | null): Promise<{ count: number; error: string | null }> {
     if (rbkItems.length === 0) return { count: 0, error: null };
-    const { data, error } = await supabase.rpc("rbk_catat", {
+    const { data, error } = await cobaUlang<unknown>(() => supabase.rpc("rbk_catat", {
       p_batch_id: rbkBatchId,
       p_outlet_id: outletId,
       p_order_id: orderId,
@@ -980,7 +995,7 @@ function handleAddItem() {
         source: r.source === 'bulk' ? 'sales_order_wa' : 'sales_order_manual',
         jenis: !r.product && r.nsku ? 'nsku' : undefined,
       })),
-    });
+    }));
     if (error) return { count: 0, error: error.message };
     const res = (data ?? {}) as { dicatat?: number; sudah_ada?: number };
     return { count: (res.dicatat ?? 0) + (res.sudah_ada ?? 0), error: null };
@@ -1081,6 +1096,9 @@ function handleAddItem() {
     if (error) {
       console.error(error);
       let errorMessage = error.message || "Terjadi kesalahan saat memproses order";
+      if (putusJaringan(errorMessage)) {
+        errorMessage = "Sambungan terputus saat menyimpan, jadi belum pasti order ini masuk atau tidak. Cek dulu di halaman Marketing sebelum menekan Post Order lagi, supaya order tidak dobel.";
+      }
       if (errorMessage.includes("Stok tidak mencukupi")) {
         errorMessage = errorMessage.replace(/Produk ID ([a-f0-9\-]+)/gi, (_match, uuid) => {
           const cartItem = cart.find(item => item.product?.id === uuid);
@@ -1185,13 +1203,6 @@ const filteredOutlets = useMemo(() => {
   return outlets.filter(o => o.name.toLowerCase().includes(kw));
 }, [outlets, outletSearch]);
 
-const filteredProducts = useMemo(() => {
-  if (!productSearch) return [];
-  const keyword = productSearch.toLowerCase();
-  const matched = products.filter(p => p.name?.toLowerCase().includes(keyword));
-  return matched.slice(0, 80); // batas render dropdown
-}, [products, productSearch]);
-
 // Kunci komposisi (sama dengan Si Joni): huruf kecil, tanpa akhiran "(GEN)", spasi dirapikan.
 // Forte / Pot tetap berbeda karena teksnya berbeda.
 const kunciKomposisi = (k: string | null | undefined) =>
@@ -1269,655 +1280,400 @@ const indeksBarang = useMemo(
   [products]
 );
 
-  return (
-    <div className="min-h-screen bg-gray-200 p-10 text-gray-800">
-      <div className="max-w-4xl mx-auto bg-white shadow-xl rounded-xl p-8 space-y-6">
+const filteredProducts = useMemo(() => cariBarang(productSearch, indeksBarang, 60), [productSearch, indeksBarang]);
 
-        <h1 className="text-3xl font-bold">Sales Order</h1>
+  return (
+    <div className="min-h-screen bg-gray-100 text-gray-800 sm:p-6" style={{ colorScheme: 'light' }}>
+      <div className="max-w-3xl mx-auto">
+
+        {/* HEADER */}
+        <header className="sticky top-0 z-20 bg-white border-b border-gray-200 sm:static sm:border sm:rounded-xl px-3 sm:px-5 py-2.5 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => router.push('/marketing')}
+            aria-label="Kembali ke Marketing"
+            className="h-10 w-10 shrink-0 rounded-lg text-xl text-gray-700 hover:bg-gray-100"
+          >
+            ←
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold leading-tight">Sales Order</h1>
+            {selectedOutlet && <div className="text-xs text-gray-600 truncate">{selectedOutlet.name}</div>}
+          </div>
+        </header>
 
         {/* NOTIFICATION TOAST */}
         {notification && (
-          <div className={`fixed top-4 right-4 px-6 py-3 rounded-lg shadow-lg text-white font-semibold z-40 transition-all ${
-            notification.type === "success" ? "bg-green-500" :
-            notification.type === "error" ? "bg-red-500" :
-            "bg-blue-500"
-          }`}>
+          <div
+            role="status"
+            className={`fixed top-16 inset-x-3 sm:left-auto sm:right-4 sm:top-4 sm:max-w-md max-h-48 overflow-y-auto px-4 py-3 rounded-lg shadow-lg text-white text-sm font-medium whitespace-pre-line break-words z-[60] ${
+              notification.type === "success" ? "bg-green-700" :
+              notification.type === "error" ? "bg-red-600" :
+              "bg-blue-700"
+            }`}
+          >
             {notification.message}
           </div>
         )}
 
+        <div className="p-3 sm:px-0 sm:py-4 space-y-3">
+
         {/* PERINGATAN: data barang tidak termuat */}
         {(productsStatus === 'empty' || productsStatus === 'error') && (
-          <div className="bg-red-50 border-2 border-red-400 text-red-700 rounded-lg p-4 text-sm">
-            <strong>⚠️ Data barang tidak termuat (0 barang).</strong> Biasanya karena belum login di alamat ini.
-            Silakan login dulu, lalu muat ulang halaman. Selama data barang kosong, Proses Bulk dinonaktifkan
-            agar pesanan tidak salah masuk ke Barang Kosong.
+          <div className="bg-red-50 border border-red-400 text-red-700 rounded-xl p-3 text-sm">
+            <strong>⚠️ Data barang tidak termuat.</strong> Periksa sinyal dan pastikan sudah login, lalu muat ulang halaman.
+            Selama data barang kosong, Proses Bulk dinonaktifkan agar pesanan tidak salah masuk ke Barang Kosong.
           </div>
         )}
 
-        {/* OUTLET SELECT */}
-<div>
-  <label className="block mb-2 font-semibold">Pilih Outlet</label>
-
-  <div className="relative">
-    <input
-      type="text"
-      placeholder="Ketik nama outlet..."
-      value={outletSearch}
-      onFocus={() => setShowOutletDropdown(true)}
-      onChange={(e) => {
-        const value = e.target.value;
-        setOutletSearch(value);
-        setSelectedOutlet(null);
-        setShowOutletDropdown(true);
-      }}
-      className="w-full border rounded-lg p-3"
-    />
-
-    {showOutletDropdown && outletSearch && (
-      <div className="absolute z-10 mt-1 w-full max-h-48 overflow-y-auto border border-gray-300 rounded-lg bg-white shadow">
-        {filteredOutlets.map((o) => (
-          <div
-            key={o.id}
-            onClick={() => {
-              setSelectedOutlet(o);
-              setOutletSearch(o.name);
-              setShowOutletDropdown(false);
-            }}
-            className="px-3 py-2 hover:bg-blue-100 cursor-pointer"
-          >
-            <span>{o.name}</span>
-            {o.nio && <span className="ml-2 text-xs text-gray-400">{o.nio}</span>}
-            {o.status === 'OFF' && (
-              <span className="ml-2 text-xs px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-semibold">OFF</span>
-            )}
-          </div>
-        ))}
-        {filteredOutlets.length === 0 && (
-          <div className="px-3 py-2 text-gray-400">
-            Outlet tidak ditemukan
-          </div>
-        )}
-      </div>
-    )}
-  </div>
-
-
-        </div>
-
-        {/* OUTLET INFO */}
-        {selectedOutlet && (
-          <div className="bg-blue-50 border border-blue-200 p-4 rounded-lg space-y-1">
-            {selectedOutlet.status === 'OFF' && (
-              <div className="mb-1 px-2 py-1 rounded bg-red-100 text-red-700 text-sm font-semibold">
-                ⚠️ Outlet berstatus OFF (tidak aktif) di data outlet
-              </div>
-            )}
-            <div><strong>ME:</strong> {selectedOutlet.me || '-'}{selectedOutlet.rayon ? ` · ${selectedOutlet.rayon}` : ''}</div>
-            <div><strong>Cluster:</strong> {selectedOutlet.cluster || '-'}</div>
-            <div>
-              <strong>TOP:</strong>{' '}
-              {selectedOutlet.top_label && !/^\d+$/.test(selectedOutlet.top_label)
-                ? selectedOutlet.top_label
-                : `${selectedOutlet.top_hari || '-'} hari`}
-            </div>
-            {selectedOutlet.hc && (
-              <div><strong>HC:</strong> {selectedOutlet.hc}{['A', 'B'].includes(selectedOutlet.hc) ? ' (limit +10%)' : ''}</div>
-            )}
-            <div>
-              <strong>Limit Tersedia:</strong> Rp {(limitEfektif(selectedOutlet.limit_rupiah, selectedOutlet.hc) - (selectedOutlet.current_saldo || 0)).toLocaleString()}
-            </div>
-            <div>
-              <strong>Saldo Piutang:</strong> Rp {(selectedOutlet.current_saldo || 0).toLocaleString()}
-            </div>
-            {selectedOutlet.due ? (
-              <div><strong>DUE:</strong> {selectedOutlet.due} hari</div>
-            ) : null}
-            {(selectedOutlet.list_merah || 0) > 0 && (
-              <div className="text-red-700 font-semibold">
-                🔴 List merah: Rp {Number(selectedOutlet.list_merah).toLocaleString('id-ID')}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* SHIPPING REQUEST SELECT */}
-        <div>
-          <label className="block mb-2 font-semibold">Request Pengiriman</label>
-          <select
-            value={shippingRequest}
-            onChange={(e) => setShippingRequest(e.target.value as 'OTS' | 'REGULER ONGKIR' | 'REGULER FREE ONGKIR' | 'EXPRESS' | 'SAME DAY')}
-            className="w-full border rounded-lg p-3 bg-white"
-          >
-            <option value="OTS">OTS</option>
-            <option value="REGULER ONGKIR">Reguler Ongkir</option>
-            <option value="REGULER FREE ONGKIR">Reguler Free Ongkir</option>
-            <option value="EXPRESS">EXPRESS</option>
-            <option value="SAME DAY">Same Day</option>
-          </select>
-          {shippingRequest === 'REGULER ONGKIR' && (
-            <p className="text-sm text-gray-600 mt-1">Ongkir Rp {ONGKIR_REGULER.toLocaleString('id-ID')} ditambahkan ke invoice.</p>
-          )}
-          {shippingRequest === 'EXPRESS' && (
-            <div className="mt-2">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Ongkir Express (Rp) *</label>
-              <input
-                type="text"
-                inputMode="numeric"
-                placeholder="contoh: 25000"
-                value={ongkirExpress ? Number(ongkirExpress.replace(/\D/g, '') || 0).toLocaleString('id-ID') : ''}
-                onChange={(e) => setOngkirExpress(e.target.value.replace(/\D/g, ''))}
-                className="w-full sm:w-60 border-2 border-orange-300 rounded-lg p-2 text-base"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* PRODUCT SELECT */}
-<div className="grid grid-cols-3 gap-4 items-end">
-  <div className="col-span-2">
-    <label className="block mb-2 font-semibold">Pilih Produk</label>
-
-    <div className="relative">
-      <input
-        type="text"
-        placeholder="Cari produk..."
-        value={productSearch}
-        onFocus={() => setShowProductDropdown(true)}
-        onChange={(e) => {
-          const value = e.target.value;
-          setProductSearch(value);
-          setSelectedProduct(null);
-          setShowProductDropdown(true);
-        }}
-        className="w-full border rounded-lg p-3"
-      />
-
-      {showProductDropdown && productSearch && (
-        <div className="absolute z-10 mt-1 w-full max-h-60 overflow-y-auto border border-gray-300 rounded-lg bg-white shadow">
-          
-          {filteredProducts.map((p) => (
-  <div
-    key={p.id}
-    onClick={() => {
-      if (p.stock > 0) {
-        return handleSelectProduct(p);
-      }
-    }}
-    className={`p-3 border-b ${
-      p.stock === 0 
-        ? "bg-red-50 cursor-not-allowed opacity-60" 
-        : "hover:bg-gray-100 cursor-pointer"
-    }`}
-  >
-    <div className={`font-semibold ${p.stock === 0 ? "text-red-700" : "text-gray-800"}`}>
-      {p.name}
-      {p.stock === 0 && <span className="text-xs ml-2 text-red-600">(Habis)</span>}
-    </div>
-
-    <div className={`text-sm mt-1 flex flex-wrap gap-x-3 gap-y-0.5 ${p.stock === 0 ? "text-red-600" : "text-gray-600"}`}>
-      <span>HJR: <span className="font-medium">Rp {p.price?.toLocaleString()}</span></span>
-      <span>Stok: <span className={`font-medium ${p.stock === 0 ? "font-bold" : ""}`}>{p.stock}</span></span>
-      <span>Gol: <span className="font-medium">{p.gol || "-"}</span></span>
-      {p.pro && <span>Pro: <span className="font-medium">{p.pro}</span></span>}
-    </div>
-
-    {p.komposisi && (
-      <div className="text-xs text-gray-400 mt-1">
-        {p.komposisi}
-      </div>
-    )}
-
-    {p.stock === 0 && (
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          catatRbkManual(p);
-        }}
-        className="mt-2 text-xs font-semibold px-3 py-1.5 rounded bg-orange-500 text-white hover:bg-orange-600 opacity-100"
-      >
-        📋 Catat ke RBK ({qty > 0 ? qty : 1} {p.satuan || 'unit'})
-      </button>
-    )}
-  </div>
-))}
-
-          {filteredProducts.length === 0 && (
-            <div className="px-3 py-2 text-gray-400">
-              Produk tidak ditemukan
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  </div>
-
-  {/* QTY INPUT */}
-  <div>
-    <label className="block mb-2 font-semibold">Qty</label>
-    <input
-      type="number"
-      value={qty}
-      onChange={(e) => setQty(Number(e.target.value))}
-      className="w-20 border rounded-lg p-3"
-    />
-  </div>
-
-  <button
-    onClick={handleAddItem}
-    className="bg-blue-600 text-white px-4 py-2 rounded-lg"
-  >
-    Add Item
-  </button>
-</div>
-
-{/* BULK INPUT */}
-        <div className="mt-6">
-          <label className="font-semibold">Bulk Input</label>
-          <textarea
-            value={bulkText}
-            onChange={(e) => setBulkText(e.target.value)}
-            placeholder={`Contoh:
-• Kolicgon 1 box
-• Vesperum tab 1 box
-• Pimtrakol cherry 3 pcs`}
-            className="w-full border p-3 rounded-lg mt-2"
-            rows={6}
-          />
-          <button
-            onClick={handleBulkAdd}
-            disabled={productsStatus !== 'ok'}
-            className="bg-purple-600 text-white px-4 py-2 rounded-lg mt-3 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {productsStatus === 'loading' ? 'Memuat data barang...' : 'Proses Bulk'}
-          </button>
-        </div>
-
-{/* CART HEADER & ITEM COUNTER */}
-{cart.length > 0 && (() => {
-  const invoiceCount = Math.ceil(cart.length / MAX_FAKTUR_ITEMS);
-  const isOverLimit = cart.length > MAX_FAKTUR_ITEMS;
-  const isNearLimit = !isOverLimit && cart.length >= MAX_FAKTUR_ITEMS - 3;
-  return (
-    <div className={`flex items-center justify-between px-3 py-2 rounded-lg mb-2 text-sm font-semibold ${
-      isOverLimit
-        ? 'bg-blue-100 border border-blue-400 text-blue-700'
-        : isNearLimit
-        ? 'bg-yellow-100 border border-yellow-400 text-yellow-700'
-        : 'bg-gray-100 border border-gray-300 text-gray-600'
-    }`}>
-      <span>Keranjang</span>
-      <span>
-        {cart.length} item
-        {isOverLimit
-          ? ` — akan dipecah jadi ${invoiceCount} invoice`
-          : ` / ${MAX_FAKTUR_ITEMS}`}
-      </span>
-    </div>
-  );
-})()}
-
-{/* CART */}
-{cart.map((item, index) => {
-  const itemName = item.isCustom ? item.customName : item.product?.name;
-  const itemPrice = item.isCustom ? item.customPrice : item.product?.price;
-  const itemGol = item.isCustom ? null : item.product?.gol;
-  const itemPro = item.isCustom ? null : item.product?.pro;
-  const priceAfterDiscount = (itemPrice || 0) * (1 - item.discount / 100);
-  const subtotal = priceAfterDiscount * item.qty;
-
-  return (
-    <div
-      key={index}
-      className={`border p-4 rounded-lg flex justify-between items-center ${
-        item.isCustom ? "bg-yellow-50 border-yellow-300" : "bg-gray-50 border-gray-300"
-      }`}
-    >
-      <div>
-        <div className="font-semibold">
-          {itemName} x {item.qty}
-          {item.isCustom && <span className="ml-2 text-xs bg-yellow-200 px-2 py-1 rounded">Custom</span>}
-        </div>
-        {item.inputLine && (
-          <div className="text-xs text-gray-500 italic break-words">dari teks: {item.inputLine}</div>
-        )}
-        {!item.isCustom && (
-          <div className="text-sm text-gray-500 flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
-            {itemGol && <span>Gol: <span className="font-medium text-gray-700">{itemGol}</span></span>}
-            {itemPro && <span>Pro: <span className="font-medium text-gray-700">{itemPro}</span></span>}
-            {item.product?.stock !== undefined && (
-              <span>Stok: <span className="font-medium text-gray-700">{item.product.stock}</span></span>
-            )}
-          </div>
-        )}
-        <div className="text-sm mt-1">Diskon: {item.discount}%</div>
-        <div className="text-sm">
-          Subtotal: Rp {subtotal.toLocaleString()}
-        </div>
-      </div>
-
-      <div className="flex gap-2">
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            setEditingId(`item-${index}`);
-            setEditQty(item.qty);
-            setEditDiscount(item.discount);
-            if (item.isCustom) {
-              setEditProduct(null);
-              setEditProductSearch("");
-              setEditCustomName(item.customName || "");
-              setEditCustomPrice(item.customPrice || 0);
-            } else {
-              setEditProduct(item.product || null);
-              setEditProductSearch(item.product?.name || "");
-              setEditCustomName("");
-              setEditCustomPrice(0);
-            }
-            setShowEditProductDropdown(false);
-          }}
-          className="text-blue-600 font-semibold hover:underline"
-        >
-          Edit
-        </button>
-        <button
-          onClick={() => handleRemove(index)}
-          className="text-red-600 font-semibold hover:underline"
-        >
-          Hapus
-        </button>
-      </div>
-    </div>
-  );
-})}
-
-{/* EDIT MODAL */}
-{editingId && (
-  <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-    <div className="bg-white rounded-lg p-6 w-full max-w-md shadow-xl max-h-96 overflow-y-auto">
-      <h2 className="text-xl font-bold mb-4">Edit Item</h2>
-      
-      {editingId.startsWith("item-") && (
-        <div className="space-y-4">
-          {(() => {
-            const index = parseInt(editingId.split("-")[1]);
-            const item = cart[index];
-            if (!item) return null;
-
-            const isCustom = item.isCustom;
-            const itemPrice = editProduct ? editProduct.price : (item.isCustom ? item.customPrice : item.product?.price);
-            const itemGol = editProduct ? editProduct.gol : (item.isCustom ? null : item.product?.gol);
-
-            return (
-              <>
-                {/* NAMA PRODUK */}
-                {!isCustom ? (
-                  <div>
-                    <label className="block font-semibold mb-2">Nama Produk:</label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        placeholder="Cari produk..."
-                        value={editProductSearch}
-                        onChange={(e) => {
-                          setEditProductSearch(e.target.value);
-                          setShowEditProductDropdown(true);
-                        }}
-                        onFocus={() => {
-                          setShowEditProductDropdown(true);
-                        }}
-                        className="w-full border rounded-lg p-3"
-                      />
-                      {showEditProductDropdown && (
-                        <div className="absolute z-10 mt-1 w-full max-h-48 overflow-y-auto border border-gray-300 rounded-lg bg-white shadow">
-                          {products
-                            .filter((p) =>
-                              editProductSearch === "" || p.name.toLowerCase().includes(editProductSearch.toLowerCase())
-                            )
-                            .map((p) => (
-                              <div
-                                key={p.id}
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  pilihProdukEdit(item, p);
-                                }}
-                                className={`p-3 hover:bg-blue-100 cursor-pointer border-b text-sm ${
-                                  editProduct?.id === p.id ? "bg-blue-50 font-semibold" : ""
-                                }`}
-                              >
-                                <div className="font-semibold">{p.name}</div>
-                                <div className="text-xs text-gray-600 flex flex-wrap gap-x-3 mt-0.5">
-                                  <span>Harga: Rp {p.price?.toLocaleString()}</span>
-                                  {p.gol && <span>Gol: {p.gol}</span>}
-                                  {p.pro && <span>Pro: {p.pro}</span>}
-                                  <span>Stok: {p.stock ?? 0}</span>
-                                </div>
-                              </div>
-                            ))}
-                          {products.filter((p) =>
-                            editProductSearch === "" || p.name.toLowerCase().includes(editProductSearch.toLowerCase())
-                          ).length === 0 && (
-                            <div className="p-3 text-gray-400 text-sm">Produk tidak ditemukan</div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    {editProduct && (
-                      <div className="mt-2 p-2 bg-green-50 border border-green-200 rounded text-sm">
-                        <div className="font-semibold text-green-700">✓ {editProduct.name}</div>
-                        <div className="text-xs text-green-600 flex flex-wrap gap-x-3 mt-0.5">
-                          <span>Harga: Rp {editProduct.price?.toLocaleString()}</span>
-                          {editProduct.gol && <span>Gol: {editProduct.gol}</span>}
-                          {editProduct.pro && <span>Pro: {editProduct.pro}</span>}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    <div>
-                      <label className="block font-semibold mb-2">Nama Produk (Cari atau Manual):</label>
-                      <div className="relative">
-                        <input
-                          type="text"
-                          placeholder="Cari di database atau ketik manual..."
-                          value={editProductSearch}
-                          onChange={(e) => {
-                            setEditProductSearch(e.target.value);
-                            setShowEditProductDropdown(true);
-                          }}
-                          onFocus={() => {
-                            setShowEditProductDropdown(true);
-                          }}
-                          className="w-full border border-gray-300 rounded-lg p-3"
-                        />
-                        {showEditProductDropdown && (
-                          <div className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto border border-gray-300 rounded-lg bg-white shadow">
-                            {products
-                              .filter((p) =>
-                                editProductSearch === "" || p.name.toLowerCase().includes(editProductSearch.toLowerCase())
-                              )
-                              .map((p) => (
-                                <div
-                                  key={p.id}
-                                  onMouseDown={(e) => {
-                                    if (p.stock === 0) {
-                                      e.preventDefault();
-                                      return;
-                                    }
-                                    e.preventDefault();
-                                    setEditProduct(p);
-                                    setEditProductSearch(p.name);
-                                    setShowEditProductDropdown(false);
-                                    // Auto-update harga dan diskon dari database
-                                    if (selectedOutlet) {
-                                      const autoDiscount = getDiscount(selectedOutlet.cluster, p, editQty);
-                                      setEditDiscount(autoDiscount);
-                                    }
-                                  }}
-                                  className={`p-3 border-b text-sm ${
-                                    p.stock === 0
-                                      ? "bg-red-50 cursor-not-allowed opacity-60"
-                                      : "hover:bg-blue-100 cursor-pointer"
-                                  } ${
-                                    editProduct?.id === p.id ? "bg-blue-50 font-semibold" : ""
-                                  }`}
-                                >
-                                  <div className={`font-semibold ${p.stock === 0 ? "text-red-700" : ""}`}>
-                                    {p.name}
-                                    {p.stock === 0 && <span className="text-xs ml-2 text-red-600">(Habis)</span>}
-                                  </div>
-                                  <div className={`text-xs ${p.stock === 0 ? "text-red-600" : "text-gray-600"}`}>
-                                    Gol: {p.gol} | Harga: Rp {p.price?.toLocaleString()} | Stok: {p.stock}
-                                  </div>
-                                </div>
-                              ))}
-                            {products.filter((p) =>
-                              editProductSearch === "" || p.name.toLowerCase().includes(editProductSearch.toLowerCase())
-                            ).length === 0 && (
-                              <div className="p-3 text-gray-400 text-sm">Produk tidak ditemukan</div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                      {editProduct && (
-                        <div className="mt-2 p-2 bg-green-50 border border-green-200 rounded text-sm">
-                          <div className="font-semibold text-green-700">✓ {editProduct.name}</div>
-                          <div className="text-xs text-green-600">Gol: {editProduct.gol} | Harga: Rp {editProduct.price?.toLocaleString()}</div>
-                        </div>
-                      )}
-                      {!editProduct && editProductSearch && (
-                        <div className="mt-2 p-2 bg-yellow-50 border border-yellow-200 rounded text-sm">
-                          <div className="font-semibold text-yellow-700">ℹ Manual Input</div>
-                          <div className="text-xs text-yellow-600">Produk tidak ditemukan, akan disimpan sebagai custom</div>
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <label className="block font-semibold mb-2">Harga (Rp):</label>
-                      {editProduct ? (
-                        <div className="p-3 bg-blue-50 rounded-lg border border-blue-300 font-semibold text-blue-700">
-                          Rp {editProduct.price?.toLocaleString()}
-                        </div>
-                      ) : (
-                        <input
-                          type="number"
-                          placeholder="Masukkan harga manual (jika tidak ada di database)..."
-                          value={editCustomPrice}
-                          onChange={(e) => setEditCustomPrice(Number(e.target.value))}
-                          className="w-full border border-gray-300 rounded-lg p-3"
-                        />
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* GOLONGAN BARANG - tampil saat convert ke regular */}
-                {isCustom && editProduct && (
-                  <div>
-                    <label className="block font-semibold mb-2">Golongan Barang:</label>
-                    <div className="p-3 bg-blue-50 rounded-lg border border-blue-300 font-semibold text-blue-700">
-                      {editProduct.gol}
-                    </div>
-                  </div>
-                )}
-
-                {/* GOLONGAN BARANG - untuk produk regular */}
-                {!isCustom && itemGol && (
-                  <div>
-                    <label className="block font-semibold mb-2">Golongan Barang:</label>
-                    <div className="p-3 bg-blue-50 rounded-lg border border-blue-300 font-semibold text-blue-700">
-                      {itemGol}
-                    </div>
-                  </div>
-                )}
-
-                {/* HARGA (READ-ONLY) - untuk produk regular */}
-                {!isCustom && (
-                  <div>
-                    <label className="block font-semibold mb-2">Harga (Rp):</label>
-                    <div className="p-3 bg-gray-100 rounded-lg border border-gray-300">
-                      {itemPrice?.toLocaleString()}
-                    </div>
-                  </div>
-                )}
-
-                {/* QUANTITY */}
-                <div>
-                  <label className="block font-semibold mb-2">Quantity:</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={editQty}
-                    onChange={(e) => {
-                      const newQty = Number(e.target.value);
-                      setEditQty(newQty);
-                      // Recalculate discount sesuai qty baru (hanya untuk produk regular)
-                      if (selectedOutlet && !isCustom) {
-                        const productForDiscount = editProduct || item.product;
-                        if (productForDiscount) {
-                          setEditDiscount(getDiscount(selectedOutlet.cluster, productForDiscount, newQty));
-                        }
-                      }
+        {/* OUTLET & PENGIRIMAN */}
+        <section className="bg-white border border-gray-200 rounded-xl p-3 sm:p-5 space-y-3">
+          <div ref={outletRef}>
+            <label htmlFor="so-outlet" className="block mb-1 text-sm font-semibold">Outlet</label>
+            <input
+              id="so-outlet"
+              type="text"
+              autoComplete="off"
+              placeholder="Ketik nama outlet..."
+              value={outletSearch}
+              onFocus={() => setShowOutletDropdown(true)}
+              onChange={(e) => {
+                setOutletSearch(e.target.value);
+                setSelectedOutlet(null);
+                setShowOutletDropdown(true);
+              }}
+              className={kelasInput}
+            />
+            {showOutletDropdown && outletSearch && !selectedOutlet && (
+              <div className="mt-1 max-h-64 overflow-y-auto border border-gray-300 rounded-lg bg-white divide-y divide-gray-100">
+                {filteredOutlets.slice(0, 50).map((o) => (
+                  <button
+                    type="button"
+                    key={o.id}
+                    onClick={() => {
+                      setSelectedOutlet(o);
+                      setOutletSearch(o.name);
+                      setShowOutletDropdown(false);
                     }}
-                    className="w-full border border-gray-300 rounded-lg p-3 text-lg"
-                  />
+                    className="block w-full text-left px-3 py-2.5 hover:bg-blue-50"
+                  >
+                    <span className="font-medium">{o.name}</span>
+                    {o.status === 'OFF' && (
+                      <span className="ml-2 text-xs px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-semibold">OFF</span>
+                    )}
+                    <span className="block text-xs text-gray-500">{o.nio || '-'} · {o.me || '-'}</span>
+                  </button>
+                ))}
+                {filteredOutlets.length === 0 && (
+                  <div className="px-3 py-3 text-sm text-gray-500">Outlet tidak ditemukan</div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* OUTLET INFO */}
+          {selectedOutlet && (
+            <div className="bg-blue-50 rounded-lg p-3 text-sm space-y-2">
+              {selectedOutlet.status === 'OFF' && (
+                <div className="px-2 py-1 rounded bg-red-100 text-red-700 font-semibold">
+                  ⚠️ Outlet berstatus OFF (tidak aktif) di data outlet
+                </div>
+              )}
+              <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
+                <div>
+                  <dt className="text-xs text-gray-600">Limit tersedia</dt>
+                  <dd className="font-bold">Rp {(limitEfektif(selectedOutlet.limit_rupiah, selectedOutlet.hc) - (selectedOutlet.current_saldo || 0)).toLocaleString('id-ID')}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-gray-600">Saldo piutang</dt>
+                  <dd className="font-bold">Rp {(selectedOutlet.current_saldo || 0).toLocaleString('id-ID')}</dd>
+                </div>
+              </dl>
+              <div className="text-gray-700">
+                {[
+                  `${selectedOutlet.me || '-'}${selectedOutlet.rayon ? ` ${selectedOutlet.rayon}` : ''}`,
+                  `Cluster ${selectedOutlet.cluster || '-'}`,
+                  `TOP ${selectedOutlet.top_label && !/^\d+$/.test(selectedOutlet.top_label) ? selectedOutlet.top_label : `${selectedOutlet.top_hari || '-'} hari`}`,
+                  selectedOutlet.hc ? `HC ${selectedOutlet.hc}${['A', 'B'].includes(selectedOutlet.hc) ? ' (limit +10%)' : ''}` : null,
+                  selectedOutlet.due ? `DUE ${selectedOutlet.due} hari` : null,
+                ].filter(Boolean).join(' · ')}
+              </div>
+              {(selectedOutlet.list_merah || 0) > 0 && (
+                <div className="text-red-700 font-semibold">
+                  🔴 List merah: Rp {Number(selectedOutlet.list_merah).toLocaleString('id-ID')}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="so-kirim" className="block mb-1 text-sm font-semibold">Pengiriman</label>
+            <select
+              id="so-kirim"
+              value={shippingRequest}
+              onChange={(e) => setShippingRequest(e.target.value as 'OTS' | 'REGULER ONGKIR' | 'REGULER FREE ONGKIR' | 'EXPRESS' | 'SAME DAY')}
+              className={kelasInput}
+            >
+              <option value="OTS">OTS</option>
+              <option value="REGULER ONGKIR">Reguler Ongkir (Rp {ONGKIR_REGULER.toLocaleString('id-ID')})</option>
+              <option value="REGULER FREE ONGKIR">Reguler Free Ongkir</option>
+              <option value="EXPRESS">Express</option>
+              <option value="SAME DAY">Same Day</option>
+            </select>
+            {shippingRequest === 'EXPRESS' && (
+              <div className="mt-2">
+                <label htmlFor="so-ongkir" className="block mb-1 text-sm font-semibold">Ongkir Express (Rp) *</label>
+                <input
+                  id="so-ongkir"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="contoh: 25000"
+                  value={ongkirExpress ? Number(ongkirExpress.replace(/\D/g, '') || 0).toLocaleString('id-ID') : ''}
+                  onChange={(e) => setOngkirExpress(e.target.value.replace(/\D/g, ''))}
+                  className={kelasInput}
+                />
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* TAMBAH BARANG */}
+        <section className="bg-white border border-gray-200 rounded-xl p-3 sm:p-5 space-y-4">
+          <div>
+            <label htmlFor="so-bulk" className="block mb-1 text-sm font-semibold">Tempel pesanan (Bulk)</label>
+            <textarea
+              id="so-bulk"
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              placeholder={`Satu barang per baris, contoh:\nKolicgon 1 box\nVesperum tab 1 box\nLambucid sy 60ml 2 btl`}
+              className={kelasInput}
+              rows={5}
+            />
+            <button
+              type="button"
+              onClick={handleBulkAdd}
+              disabled={productsStatus !== 'ok' || !bulkText.trim()}
+              className="mt-2 w-full sm:w-auto min-h-11 px-5 rounded-lg bg-purple-600 text-white font-semibold hover:bg-purple-700 disabled:opacity-50"
+            >
+              {productsStatus === 'loading' ? 'Memuat data barang...' : 'Proses Bulk'}
+            </button>
+          </div>
+
+          <div className="border-t border-gray-200 pt-4">
+            <label htmlFor="so-barang" className="block mb-1 text-sm font-semibold">Atau cari satu barang</label>
+            <input
+              id="so-barang"
+              type="text"
+              autoComplete="off"
+              placeholder="Cari nama barang..."
+              value={productSearch}
+              onFocus={() => setShowProductDropdown(true)}
+              onChange={(e) => {
+                setProductSearch(e.target.value);
+                setSelectedProduct(null);
+                setShowProductDropdown(true);
+              }}
+              className={kelasInput}
+            />
+            {showProductDropdown && !selectedProduct && productSearch.trim().length >= 2 && (
+              <DaftarBarang
+                barang={filteredProducts}
+                onPilih={(p) => ((p.stock ?? 0) > 0 ? handleSelectProduct(p) : catatRbkManual(p))}
+                labelKosong={`Habis · ketuk untuk catat ${qty > 0 ? qty : 1} ke RBK`}
+              />
+            )}
+            <div className="mt-2 flex gap-2">
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                aria-label="Jumlah"
+                value={qty}
+                onChange={(e) => setQty(Number(e.target.value))}
+                className="w-24 min-h-11 border border-gray-300 rounded-lg px-3 text-base bg-white"
+              />
+              <span className="self-center text-sm text-gray-600 min-w-8">{selectedProduct?.satuan || ''}</span>
+              <button
+                type="button"
+                onClick={handleAddItem}
+                disabled={!selectedProduct || !selectedOutlet}
+                className="flex-1 min-h-11 px-4 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-50"
+              >
+                Tambah
+              </button>
+            </div>
+            {selectedProduct && !selectedOutlet && (
+              <p className="mt-1 text-sm text-red-700">Pilih outlet dulu di bagian atas.</p>
+            )}
+          </div>
+        </section>
+
+        {/* KERANJANG */}
+        {cart.length > 0 && (
+          <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+            <div className="flex items-baseline justify-between gap-2 px-3 sm:px-5 py-3 border-b border-gray-200">
+              <h2 className="font-bold">Keranjang</h2>
+              <span className={`text-sm ${cart.length > MAX_FAKTUR_ITEMS ? 'text-blue-700 font-semibold' : 'text-gray-600'}`}>
+                {cart.length} barang
+                {cart.length > MAX_FAKTUR_ITEMS && ` · jadi ${Math.ceil(cart.length / MAX_FAKTUR_ITEMS)} invoice`}
+              </span>
+            </div>
+            <ul className="divide-y divide-gray-200">
+              {cart.map((item, index) => {
+                const harga = (item.isCustom ? item.customPrice : item.product?.price) || 0;
+                const net = harga * (1 - item.discount / 100);
+                const info = [
+                  item.product?.gol && `Gol ${item.product.gol}`,
+                  item.product?.pro && `TP ${item.product.pro}`,
+                  item.product && `Stok ${(item.product.stock ?? 0).toLocaleString('id-ID')}`,
+                ].filter(Boolean).join(' · ');
+                return (
+                  <li key={index} className={`px-3 sm:px-5 py-3 ${item.isCustom ? 'bg-yellow-50' : ''}`}>
+                    <div className="font-semibold leading-snug break-words">
+                      {item.isCustom ? item.customName : item.product?.name}
+                    </div>
+                    {item.inputLine && (
+                      <div className="text-sm text-gray-600 break-words">Dari teks: “{item.inputLine}”</div>
+                    )}
+                    {info && <div className="text-xs text-gray-500 mt-0.5">{info}</div>}
+                    <div className="mt-1.5 flex items-end justify-between gap-3">
+                      <div className="text-sm text-gray-700">
+                        <span className="text-base font-bold text-gray-900">{item.qty.toLocaleString('id-ID')} {item.product?.satuan || ''}</span>
+                        {' '}× Rp {Math.round(net).toLocaleString('id-ID')}
+                        {item.discount > 0 && <span className="text-green-700"> (−{item.discount.toLocaleString('id-ID')}%)</span>}
+                      </div>
+                      <div className="font-bold whitespace-nowrap">Rp {Math.round(net * item.qty).toLocaleString('id-ID')}</div>
+                    </div>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => bukaEdit(index)}
+                        className="min-h-10 px-4 rounded-lg border border-blue-300 text-blue-700 text-sm font-semibold hover:bg-blue-50"
+                      >
+                        Ubah / ganti barang
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemove(index)}
+                        className="min-h-10 px-4 rounded-lg text-red-700 text-sm font-semibold hover:bg-red-50"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        {/* EDIT: lembar dari bawah di HP, jendela di laptop */}
+        {editingId && (() => {
+          const index = parseInt(editingId.split("-")[1]);
+          const item = cart[index];
+          if (!item) return null;
+          const dipilih = editProduct ?? item.product;
+          const harga = dipilih ? dipilih.price : editCustomPrice;
+          return (
+            <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label="Ubah barang">
+              <div className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl flex flex-col max-h-[92dvh]">
+                <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200">
+                  <h2 className="text-lg font-bold">Ubah barang</h2>
+                  <button type="button" onClick={tutupEdit} aria-label="Tutup" className="h-10 w-10 rounded-lg text-xl text-gray-600 hover:bg-gray-100">✕</button>
                 </div>
 
-                {/* DISKON */}
-                {isCustom && !editProduct ? (
+                <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-4">
                   <div>
-                    <label className="block font-semibold mb-2">Diskon:</label>
-                    <div className="p-3 bg-gray-100 rounded-lg border border-gray-300">
-                      0% (Custom item tidak ada diskon)
-                    </div>
+                    {item.inputLine && <div className="text-sm text-gray-600 break-words">Dari teks: “{item.inputLine}”</div>}
+                    <div className="font-semibold break-words">{dipilih ? dipilih.name : item.customName}</div>
+                    {dipilih && (
+                      <div className="text-sm text-gray-600">
+                        Rp {dipilih.price?.toLocaleString('id-ID')}{dipilih.satuan ? `/${dipilih.satuan}` : ''} · Stok {(dipilih.stock ?? 0).toLocaleString('id-ID')}
+                        {dipilih.gol ? ` · Gol ${dipilih.gol}` : ''}
+                      </div>
+                    )}
+                    {editProduct && editProduct.id !== item.product?.id && (
+                      <div className="mt-1 text-sm font-semibold text-green-700">✓ Akan diganti ke barang ini</div>
+                    )}
                   </div>
-                ) : (
-                  <div>
-                    <label className="block font-semibold mb-2">Diskon (%):</label>
-                    <div className="w-full border border-gray-200 rounded-lg p-3 text-lg bg-gray-100 text-gray-600 select-none">
-                      {editDiscount}%
-                    </div>
-                  </div>
-                )}
 
-                <div className="flex gap-3 mt-6">
+                  <div>
+                    <label htmlFor="edit-cari" className="block mb-1 text-sm font-semibold">Ganti dengan barang lain</label>
+                    <input
+                      id="edit-cari"
+                      type="text"
+                      autoComplete="off"
+                      placeholder="Ketik nama barang yang benar..."
+                      value={editProductSearch}
+                      onChange={(e) => setEditProductSearch(e.target.value)}
+                      className={kelasInput}
+                    />
+                    {editProductSearch.trim().length >= 2 && (
+                      <DaftarBarang
+                        barang={cariBarang(editProductSearch, indeksBarang)}
+                        onPilih={(p) => pilihProdukEdit(item, p)}
+                        labelKosong="Habis · akan dicatat ke RBK"
+                      />
+                    )}
+                  </div>
+
+                  {item.isCustom && !editProduct && (
+                    <div>
+                      <label htmlFor="edit-harga" className="block mb-1 text-sm font-semibold">Harga (Rp)</label>
+                      <input
+                        id="edit-harga"
+                        type="number"
+                        inputMode="numeric"
+                        value={editCustomPrice}
+                        onChange={(e) => setEditCustomPrice(Number(e.target.value))}
+                        className={kelasInput}
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="edit-qty" className="block mb-1 text-sm font-semibold">Jumlah{dipilih?.satuan ? ` (${dipilih.satuan})` : ''}</label>
+                    <input
+                      id="edit-qty"
+                      type="number"
+                      inputMode="numeric"
+                      min="1"
+                      value={editQty || ''}
+                      onChange={(e) => {
+                        const newQty = Number(e.target.value);
+                        setEditQty(newQty);
+                        if (selectedOutlet && dipilih) setEditDiscount(getDiscount(selectedOutlet.cluster, dipilih, newQty));
+                      }}
+                      className={kelasInput}
+                    />
+                    <div className="mt-2 flex justify-between text-sm">
+                      <span className="text-gray-600">Diskon {editDiscount.toLocaleString('id-ID')}%</span>
+                      <span className="font-bold">Rp {Math.round((harga || 0) * (1 - editDiscount / 100) * editQty).toLocaleString('id-ID')}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex gap-2 px-4 py-3 border-t border-gray-200 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                  <button type="button" onClick={tutupEdit} className="flex-1 min-h-12 rounded-lg border border-gray-300 font-semibold text-gray-700 hover:bg-gray-50">
+                    Batal
+                  </button>
                   <button
-                    onClick={() => {
-                      handleSaveEdit(index);
-                    }}
-                    className="flex-1 bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 font-semibold"
+                    type="button"
+                    onClick={() => handleSaveEdit(index)}
+                    disabled={!(editQty > 0)}
+                    className="flex-1 min-h-12 rounded-lg bg-green-700 text-white font-semibold hover:bg-green-800 disabled:opacity-50"
                   >
                     Simpan
                   </button>
-                  <button
-                    onClick={() => {
-                      setEditingId(null);
-                      setEditProduct(null);
-                      setEditProductSearch("");
-                      setEditQty(1);
-                      setEditDiscount(0);
-                      setEditCustomName("");
-                      setEditCustomPrice(0);
-                    }}
-                    className="flex-1 bg-gray-400 text-white px-4 py-2 rounded-lg hover:bg-gray-500 font-semibold"
-                  >
-                    Batal
-                  </button>
                 </div>
-              </>
-            );
-          })()}
-        </div>
-      )}
-    </div>
-  </div>
-)}
+              </div>
+            </div>
+          );
+        })()}
 
 {/* REKAP BARANG KOSONG (RBK) */}
 {rbkItems.length > 0 && (
-  <div className="border-2 border-orange-300 bg-orange-50 rounded-lg p-3 sm:p-4">
+  <div className="border border-orange-300 bg-orange-50 rounded-xl p-3 sm:p-5">
     <h3 className="font-bold text-orange-800">📋 Barang Kosong → dicatat ke RBK ({rbkItems.length})</h3>
     <p className="text-xs text-orange-700 mt-1 mb-3">
       Barang di bawah <strong>tidak masuk order/invoice</strong>. Saat disimpan, semuanya dicatat ke Rekap Barang Kosong
@@ -1930,7 +1686,7 @@ const indeksBarang = useMemo(
         const hasStockNow = !!item.product && (item.product.stock ?? 0) > 0;
         const fixing = rbkFixLine === item.lineNo;
         const fixOptions = fixing && rbkFixSearch.trim().length >= 2
-          ? products.filter((p) => p.name.toLowerCase().includes(rbkFixSearch.trim().toLowerCase())).slice(0, 20)
+          ? cariBarang(rbkFixSearch, indeksBarang)
           : [];
         return (
           <div key={item.lineNo} className="bg-white border border-orange-200 rounded-lg p-3">
@@ -2011,20 +1767,8 @@ const indeksBarang = useMemo(
                   placeholder="Ketik nama barang yang benar..."
                   className="w-full border rounded-lg p-2 text-base sm:text-sm"
                 />
-                {fixOptions.length > 0 && (
-                  <div className="mt-1 max-h-48 overflow-y-auto border rounded-lg bg-white">
-                    {fixOptions.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => fixRbkProduct(item.lineNo, p)}
-                        className="block w-full text-left px-3 py-2 text-sm border-b hover:bg-blue-50"
-                      >
-                        {p.name}
-                        <span className="text-xs text-gray-500"> · NB {p.nomor_barang || '-'} · Stok {p.stock}</span>
-                      </button>
-                    ))}
-                  </div>
+                {rbkFixSearch.trim().length >= 2 && (
+                  <DaftarBarang barang={fixOptions} onPilih={(p) => fixRbkProduct(item.lineNo, p)} labelKosong="Habis · tetap di RBK" />
                 )}
               </div>
             )}
@@ -2074,7 +1818,7 @@ const indeksBarang = useMemo(
               <button
                 type="button"
                 onClick={() => (rbkEditLine === item.lineNo ? setRbkEditLine(null) : startEditRbk(item))}
-                className="text-xs px-3 py-1.5 rounded border border-gray-400 bg-white text-gray-800 hover:bg-gray-100"
+                className="text-sm px-3 min-h-10 rounded-lg border border-gray-400 bg-white text-gray-800 hover:bg-gray-100"
               >
                 ✏️ Edit jumlah
               </button>
@@ -2085,7 +1829,7 @@ const indeksBarang = useMemo(
                   setRbkFixLine(fixing ? null : item.lineNo);
                   setRbkFixSearch(fixing ? "" : item.inputName);
                 }}
-                className="text-xs px-3 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700"
+                className="text-sm px-3 min-h-10 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
               >
                 {fixing ? 'Batal' : !item.product ? '🔍 Pilih barang' : '🔄 Ganti barang'}
               </button>
@@ -2099,7 +1843,7 @@ const indeksBarang = useMemo(
                       setNskuPickLine(nskuPickLine === item.lineNo ? null : item.lineNo);
                     }
                   }}
-                  className={`text-xs px-3 py-1.5 rounded border ${
+                  className={`text-sm px-3 min-h-10 rounded-lg border ${
                     isNsku
                       ? 'border-purple-400 bg-white text-purple-700 hover:bg-purple-50'
                       : 'border-purple-600 bg-purple-600 text-white hover:bg-purple-700'
@@ -2112,7 +1856,7 @@ const indeksBarang = useMemo(
                 <button
                   type="button"
                   onClick={() => moveRbkToCart(item)}
-                  className="text-xs px-3 py-1.5 rounded bg-green-600 text-white hover:bg-green-700"
+                  className="text-sm px-3 min-h-10 rounded-lg bg-green-600 text-white hover:bg-green-700"
                 >
                   🛒 Pindah ke keranjang
                 </button>
@@ -2120,7 +1864,7 @@ const indeksBarang = useMemo(
               <button
                 type="button"
                 onClick={() => removeRbkItem(item.lineNo)}
-                className="text-xs px-3 py-1.5 rounded bg-gray-200 text-gray-700 hover:bg-gray-300"
+                className="text-sm px-3 min-h-10 rounded-lg bg-gray-200 text-gray-700 hover:bg-gray-300"
               >
                 Hapus
               </button>
@@ -2149,200 +1893,117 @@ const indeksBarang = useMemo(
   </div>
 )}
 
-{/* TOTAL */}
-<div className="text-xl font-bold space-y-4">
-  {ongkir > 0 && cart.length > 0 ? (
-    <div className="space-y-1">
-      <div className="text-base font-normal text-gray-700">Barang: Rp {total.toLocaleString()}</div>
-      <div className="text-base font-normal text-gray-700">Ongkir ({shippingRequest}): Rp {ongkir.toLocaleString()}</div>
-      <div>Total: Rp {(total + ongkir).toLocaleString()}</div>
-    </div>
-  ) : (
-    <div>
-      Total: Rp {total.toLocaleString()}
-    </div>
-  )}
-  <div className="flex gap-3">
-    <button
-      onClick={handleSubmitOrder}
-      disabled={submitting}
-      className={`flex-1 text-white px-6 py-3 rounded-lg disabled:opacity-60 ${
-        cart.length === 0 && rbkItems.length > 0 ? 'bg-orange-500 hover:bg-orange-600' : 'bg-green-600 hover:bg-green-700'
-      }`}
-    >
-      {submitting
-        ? 'Menyimpan...'
-        : cart.length === 0 && rbkItems.length > 0
-        ? `Simpan ${rbkItems.length} ke RBK`
-        : rbkItems.length > 0
-        ? `Post Order + ${rbkItems.length} RBK`
-        : 'Post Order'}
-    </button>
-    <button
-      onClick={() => router.push('/marketing')}
-      className="flex-1 bg-gray-700 text-white px-6 py-3 rounded-lg hover:bg-gray-600"
-    >
-      ← Kembali ke Marketing
-    </button>
-  </div>
-</div>
-
-{/* ERROR MODAL */}
-{resultModal?.type === "error" && (
-  <div className="fixed inset-0 flex items-center justify-center z-50" style={{backgroundColor: 'rgba(0, 0, 0, 0.3)'}}>
-    <div className="bg-white rounded-lg p-8 w-96 shadow-xl">
-      <div className="mb-4">
-        <div className="text-red-600 text-5xl mb-4 text-center">⚠️</div>
-        <h2 className="text-2xl font-bold text-red-600 text-center">{resultModal.title}</h2>
-      </div>
-      
-      {resultModal.message && (
-        <p className="text-gray-700 mb-6 text-center text-lg leading-relaxed">
-          {resultModal.message}
-        </p>
-      )}
-
-      <div className="flex gap-3">
-        <button
-          onClick={() => setResultModal(null)}
-          className="flex-1 bg-red-600 text-white px-4 py-3 rounded-lg hover:bg-red-700 font-semibold"
-        >
-          Tutup
-        </button>
-      </div>
-    </div>
-  </div>
-)}
-
-{/* SUCCESS MODAL - INVOICE */}
-{resultModal?.type === "success" && (
-  <div className="fixed inset-0 flex items-center justify-center z-50" style={{backgroundColor: 'rgba(0, 0, 0, 0.3)'}}>
-    <div ref={invoiceRef} className="bg-white rounded-lg p-8 w-full max-w-2xl shadow-xl max-h-96 overflow-y-auto">
-      <div className="mb-6">
-        <div className="text-green-600 text-5xl mb-4 text-center">✓</div>
-        <h2 className="text-2xl font-bold text-green-600 text-center">{resultModal.title}</h2>
-        {resultModal.message && (
-          <p className="mt-3 text-center text-gray-700 whitespace-pre-line">{resultModal.message}</p>
-        )}
-      </div>
-
-      {/* Invoice Content */}
-      {resultModal.orderData && (
-      <div className="bg-gray-50 p-6 rounded-lg mb-6">
-        {/* Outlet Info */}
-        <div className="mb-6 pb-4 border-b-2 border-gray-300">
-          <h3 className="font-bold text-lg text-gray-800 mb-2">Informasi Outlet</h3>
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <div>
-              <span className="text-gray-600">Nama Outlet:</span>
-              <div className="font-semibold text-gray-800">{resultModal?.orderData?.outlet?.name}</div>
-            </div>
-            <div>
-              <span className="text-gray-600">Cluster:</span>
-              <div className="font-semibold text-gray-800">{resultModal?.orderData?.outlet?.cluster}</div>
-            </div>
-            <div>
-              <span className="text-gray-600">Tempo:</span>
-              <div className="font-semibold text-gray-800">{resultModal?.orderData?.outlet?.top_hari} hari</div>
-            </div>
-            <div>
-              <span className="text-gray-600">ME:</span>
-              <div className="font-semibold text-gray-800">{resultModal?.orderData?.outlet?.me || "-"}</div>
-            </div>
-          </div>
         </div>
 
-        {/* Items Detail */}
-        <div className="mb-6">
-          <h3 className="font-bold text-lg text-gray-800 mb-3">Detail Produk</h3>
-          <div className="space-y-3">
-            {resultModal?.orderData?.items?.map((item, index) => {
-              const itemName = item.isCustom ? item.customName : item.product?.name;
-              const itemPrice = item.isCustom ? item.customPrice : item.product?.price;
-              const itemGol = item.isCustom ? null : item.product?.gol;
-              
-              const priceAfterDiscount = (itemPrice || 0) * (1 - item.discount / 100);
-              const subtotal = priceAfterDiscount * item.qty;
+        {/* TOTAL & POST — selalu terlihat di bawah layar */}
+        <div className="sticky bottom-0 z-20 bg-white border-t border-gray-200 sm:border sm:rounded-xl px-3 sm:px-5 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className="flex items-baseline justify-between gap-2 mb-2">
+            <span className="text-sm text-gray-600">
+              Total{ongkir > 0 && cart.length > 0 ? ` (termasuk ongkir Rp ${ongkir.toLocaleString('id-ID')})` : ''}
+            </span>
+            <span className="text-xl font-bold whitespace-nowrap">
+              Rp {Math.round(total + (cart.length > 0 ? ongkir : 0)).toLocaleString('id-ID')}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleSubmitOrder}
+            disabled={submitting || !selectedOutlet || (cart.length === 0 && rbkItems.length === 0)}
+            className={`w-full min-h-12 rounded-lg text-white text-lg font-bold disabled:opacity-50 ${
+              cart.length === 0 && rbkItems.length > 0 ? 'bg-orange-600 hover:bg-orange-700' : 'bg-green-700 hover:bg-green-800'
+            }`}
+          >
+            {submitting
+              ? 'Menyimpan...'
+              : cart.length === 0 && rbkItems.length > 0
+              ? `Simpan ${rbkItems.length} ke RBK`
+              : rbkItems.length > 0
+              ? `Post Order + ${rbkItems.length} RBK`
+              : 'Post Order'}
+          </button>
+        </div>
 
-              return (
-                <div key={index} className={`p-4 rounded border mb-3 ${
-                  item.isCustom ? "bg-yellow-50 border-yellow-300" : "bg-white border-gray-200"
-                }`}>
-                  <div className="flex justify-between items-start mb-3 pb-3 border-b border-gray-100">
-                    <div>
-                      <div className="font-bold text-gray-800 text-base">
-                        {itemName}
-                        {item.isCustom && <span className="ml-2 text-xs bg-yellow-200 px-2 py-1 rounded">Custom</span>}
-                      </div>
-                      {itemGol && (
-                        <div className="text-sm text-gray-600 mt-1">
-                          Gol: <span className="font-semibold">{itemGol || "-"}</span>
-                          {!item.isCustom && item.product?.stock !== undefined && (
-                            <span className="ml-3">Stok: <span className="font-semibold">{item.product.stock}</span></span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    <div className="text-right bg-blue-50 px-3 py-1 rounded">
-                      <div className="text-lg font-bold text-blue-600">{item.qty}</div>
-                      <div className="text-xs text-gray-600">unit</div>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <div className="text-xs text-gray-600 mb-1">Harga Jual Retail</div>
-                      <div className="font-bold text-gray-800">
-                        Rp {(itemPrice || 0).toLocaleString()}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-xs text-gray-600 mb-1">Diskon</div>
-                      <div className="font-bold text-red-600">{item.discount}%</div>
-                    </div>
-                    <div>
-                      <div className="text-xs text-gray-600 mb-1">Harga Bersih / Unit</div>
-                      <div className="font-bold text-gray-800">
-                        Rp {priceAfterDiscount.toLocaleString()}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-xs text-gray-600 mb-1">Subtotal</div>
-                      <div className="font-bold text-green-600 text-lg">
-                        Rp {subtotal.toLocaleString()}
-                      </div>
-                    </div>
-                  </div>
+        {/* HASIL: gagal / berhasil */}
+        {resultModal && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label={resultModal.title}>
+            <div className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl flex flex-col max-h-[92dvh]">
+              <div className="flex-1 min-h-0 overflow-y-auto px-4 py-5 space-y-4">
+                <div className="text-center">
+                  <div className="text-4xl" aria-hidden="true">{resultModal.type === 'success' ? '✅' : '⚠️'}</div>
+                  <h2 className={`mt-2 text-xl font-bold ${resultModal.type === 'success' ? 'text-green-700' : 'text-red-700'}`}>{resultModal.title}</h2>
+                  {resultModal.message && (
+                    <p className="mt-2 text-gray-700 whitespace-pre-line break-words">{resultModal.message}</p>
+                  )}
                 </div>
-              );
-            })}
-          </div>
-        </div>
 
-        {/* Total */}
-        <div className="bg-green-100 p-4 rounded-lg border-2 border-green-600">
-          <div className="text-center">
-            <div className="text-gray-700 font-semibold mb-1">TOTAL ORDER</div>
-            <div className="text-3xl font-bold text-green-600">
-              Rp {resultModal?.orderData?.total?.toLocaleString()}
+                {resultModal.orderData && (
+                  <div className="border border-gray-200 rounded-xl overflow-hidden">
+                    <div className="bg-gray-50 px-3 py-2.5 border-b border-gray-200">
+                      <div className="font-bold">{resultModal.orderData.outlet.name}</div>
+                      <div className="text-sm text-gray-600">
+                        {resultModal.orderData.outlet.me || '-'} · Cluster {resultModal.orderData.outlet.cluster || '-'} · Tempo {resultModal.orderData.outlet.top_hari || '-'} hari
+                      </div>
+                    </div>
+                    <ul className="divide-y divide-gray-200">
+                      {resultModal.orderData.items.map((item, i) => {
+                        const net = ((item.isCustom ? item.customPrice : item.product?.price) || 0) * (1 - item.discount / 100);
+                        return (
+                          <li key={i} className="px-3 py-2.5">
+                            <div className="text-sm font-semibold break-words">{item.isCustom ? item.customName : item.product?.name}</div>
+                            <div className="flex justify-between gap-3 text-sm">
+                              <span className="text-gray-600">
+                                {item.qty.toLocaleString('id-ID')} {item.product?.satuan || ''} × Rp {Math.round(net).toLocaleString('id-ID')}
+                                {item.discount > 0 && ` (−${item.discount.toLocaleString('id-ID')}%)`}
+                              </span>
+                              <span className="font-semibold whitespace-nowrap">Rp {Math.round(net * item.qty).toLocaleString('id-ID')}</span>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <div className="flex justify-between items-baseline px-3 py-3 bg-green-50 border-t border-gray-200">
+                      <span className="font-semibold">Total order</span>
+                      <span className="text-xl font-bold text-green-800">Rp {Math.round(resultModal.orderData.total).toLocaleString('id-ID')}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="px-4 py-3 border-t border-gray-200 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                <button type="button" onClick={() => setResultModal(null)} className="w-full min-h-12 rounded-lg bg-gray-800 text-white font-semibold hover:bg-gray-900">
+                  Tutup
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
-      )}
-
-      <div className="flex gap-3 mt-6">
-        <button
-          onClick={() => setResultModal(null)}
-          className="flex-1 bg-gray-600 text-white px-4 py-3 rounded-lg hover:bg-gray-700 font-semibold"
-        >
-          Tutup
-        </button>
-      </div>
-    </div>
-  </div>
-)}
+        )}
       </div>
     </div>
   );
 }
 
+const kelasInput = 'w-full min-h-11 border border-gray-300 rounded-lg px-3 py-2 text-base bg-white text-gray-900 placeholder:text-gray-500';
+
+/** Daftar hasil cari barang. Tampil di alur halaman (bukan melayang) supaya tidak terpotong di HP. */
+function DaftarBarang({ barang, onPilih, labelKosong }: { barang: Product[]; onPilih: (p: Product) => void; labelKosong: string }) {
+  if (barang.length === 0) {
+    return <div className="mt-1 px-3 py-3 text-sm text-gray-600 border border-gray-300 rounded-lg">Barang tidak ditemukan. Coba ketik sebagian nama saja.</div>;
+  }
+  return (
+    <div className="mt-1 max-h-72 overflow-y-auto border border-gray-300 rounded-lg bg-white divide-y divide-gray-100">
+      {barang.map((p) => {
+        const habis = (p.stock ?? 0) <= 0;
+        return (
+          <button key={p.id} type="button" onClick={() => onPilih(p)} className="block w-full text-left px-3 py-2.5 hover:bg-blue-50">
+            <span className="block text-sm font-semibold break-words">{p.name}</span>
+            <span className="block text-xs text-gray-600">
+              Rp {(p.price ?? 0).toLocaleString('id-ID')}{p.satuan ? `/${p.satuan}` : ''} ·{' '}
+              {habis ? <span className="text-red-700 font-semibold">{labelKosong}</span> : `Stok ${p.stock.toLocaleString('id-ID')}`}
+              {p.gol ? ` · Gol ${p.gol}` : ''}{p.pro ? ` · TP ${p.pro}` : ''}
+            </span>
+            {p.komposisi && <span className="block text-xs text-gray-500 truncate">{p.komposisi}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

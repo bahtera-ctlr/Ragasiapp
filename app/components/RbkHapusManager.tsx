@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { muatDaftarRbk } from '@/lib/jaringan';
 import { supabase } from '@/lib/supabase';
 
 type Row = {
@@ -44,9 +45,9 @@ export default function RbkHapusManager() {
   const muat = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const { data, error } = await supabase.rpc('rbk_daftar', { p_dari: dari || '2000-01-01', p_sampai: sampai || null });
-    if (error) setError(error.message);
-    else setRows((data ?? []) as Row[]);
+    const { rows: hasil, error } = await muatDaftarRbk<Row>(dari || '2000-01-01', sampai || null);
+    if (error) setError(error);
+    else setRows(hasil);
     setLoading(false);
   }, [dari, sampai]);
 

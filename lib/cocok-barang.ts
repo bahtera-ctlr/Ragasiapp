@@ -255,3 +255,27 @@ export function cocokkanBarang<T>(nama: string, line: string, idx: IndeksBarang<
   const saran = [...new Set([...(ragu ? [ragu] : []), ...urut.slice(0, 3), ...salahKetik.slice(0, 3), ...miripUrut])].slice(0, 3).map((s) => s.asli);
   return { barang: null, saran, cara: null };
 }
+
+/**
+ * Kotak cari barang: semua kata harus ada, urutan bebas, singkatan boleh ("yusimox sy 125").
+ * Bila tidak ada yang cocok, tampilkan nama yang mirip supaya daftar tidak kosong.
+ */
+export function cariBarang<T>(q: string, idx: IndeksBarang<T>, batas = 40): T[] {
+  const kata = token(q).filter((w) => !TAKARAN.has(w));
+  if (kata.join('').length < 2) return [];
+  const teks = q.trim().toLowerCase();
+  const urut = (a: Siap<T>, b: Siap<T>) =>
+    Number(b.b.nama.toLowerCase().startsWith(teks)) - Number(a.b.nama.toLowerCase().startsWith(teks)) ||
+    Number(a.arsip) - Number(b.arsip) || Number(b.b.stok > 0) - Number(a.b.stok > 0) || a.b.nama.localeCompare(b.b.nama);
+  const cocok = idx.semua.filter((s) =>
+    s.b.nama.toLowerCase().includes(teks) || (s.b.nb ?? '').startsWith(teks) ||
+    kata.every((w) => s.kata.some((n) => (angka(w) ? n === w : n.startsWith(w) || (w.length >= 3 && n.includes(w))))));
+  if (cocok.length > 0) return cocok.sort(urut).slice(0, batas).map((s) => s.asli);
+  const merek = kata.find((w) => !angka(w)) ?? '';
+  return idx.semua
+    .map((s) => ({ s, skor: s.inti.some((w) => hampirSama(merek, w)) ? 100 : calculateSimilarity(q, s.b.nama) }))
+    .filter((x) => x.skor >= 35 && !x.s.arsip)
+    .sort((a, b) => b.skor - a.skor || urut(a.s, b.s))
+    .slice(0, 10)
+    .map((x) => x.s.asli);
+}

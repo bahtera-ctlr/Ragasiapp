@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import RbkInputBulk from '@/app/components/RbkInputBulk';
 import { simpanAlias } from '@/lib/cocok-barang';
+import { muatDaftarRbk } from '@/lib/jaringan';
 import { computeDiscountRate } from '@/lib/cluster-discount';
 
 // Satu permintaan barang kosong (hasil fungsi rbk_daftar)
@@ -127,13 +128,9 @@ export default function RekapBarangKosong() {
       setLoading(false);
       return;
     }
-    const { data, error } = await supabase.rpc('rbk_daftar', { p_dari: dari || null, p_sampai: sampai || null });
-    if (error) {
-      setError(error.message);
-      setRows([]);
-    } else {
-      setRows((data ?? []) as RbkRow[]);
-    }
+    const { rows: hasil, error } = await muatDaftarRbk<RbkRow>(dari || null, sampai || null);
+    setError(error);
+    setRows(hasil);
     setLoading(false);
   }, [dari, sampai]);
 
@@ -149,6 +146,19 @@ export default function RekapBarangKosong() {
     load();
   }, [load]);
 
+  // Halaman dibiarkan terbuka sampai ganti hari → "Sampai" ikut maju, supaya permintaan hari ini tampil
+  useEffect(() => {
+    const cek = () => {
+      if (document.visibilityState !== 'visible' || periode === 'custom') return;
+      const hariIni = tglInput(new Date());
+      if (hariIni === sampai) return;
+      setDari(tglMundur(Number(periode) - 1));
+      setSampai(hariIni);
+    };
+    document.addEventListener('visibilitychange', cek);
+    return () => document.removeEventListener('visibilitychange', cek);
+  }, [periode, sampai]);
+
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(null), 3500);
@@ -162,14 +172,22 @@ export default function RekapBarangKosong() {
       return;
     }
     const t = setTimeout(async () => {
-      const q = koreksiCari.trim().replace(/[%,()]/g, ' ');
-      const { data } = await supabase
-        .from('products')
-        .select('id,nama_barang,nomor_barang,stok,satuan')
-        .or(`nama_barang.ilike.%${q}%,nomor_barang.ilike.%${q}%`)
-        .order('stok', { ascending: false })
-        .limit(15);
-      setKoreksiHasil((data ?? []) as ProdukCari[]);
+      // Tiap kata dicari terpisah, jadi urutan kata & tanda baca tidak harus persis
+      const kata = koreksiCari.toLowerCase().replace(/(\d)\s*(?:mg|ml|gr?|cc)\b/g, '$1')
+        .replace(/\b(?:syr|syrup|sirup)\b/g, 'sy').split(/[^a-z0-9.]+/).filter(Boolean);
+      const cariKata = async (daftar: string[]) => {
+        let q = supabase.from('products').select('id,nama_barang,nomor_barang,stok,satuan');
+        if (daftar.length === 1 && /^\d{5,}$/.test(daftar[0])) q = q.ilike('nomor_barang', `${daftar[0]}%`);
+        else for (const k of daftar) q = q.ilike('nama_barang', `%${k}%`);
+        const { data } = await q.order('stok', { ascending: false }).limit(15);
+        return (data ?? []) as ProdukCari[];
+      };
+      if (kata.length === 0) return;
+      let hasil = await cariKata(kata);
+      // Tidak ada yang cocok (mis. salah ketik) → cari dengan awal nama merek saja
+      const merek = kata.find((k) => /^[a-z]{3,}/.test(k));
+      if (hasil.length === 0 && merek) hasil = await cariKata([merek.slice(0, 5)]);
+      setKoreksiHasil(hasil);
     }, 300);
     return () => clearTimeout(t);
   }, [koreksiCari, koreksiId]);
@@ -531,7 +549,7 @@ export default function RekapBarangKosong() {
           />
           <div className="mt-1 max-h-56 overflow-y-auto divide-y bg-white rounded border">
             {koreksiHasil.length === 0 ? (
-              <div className="p-2 text-xs text-gray-500">Ketik minimal 2 huruf</div>
+              <div className="p-2 text-xs text-gray-500">{koreksiCari.trim().length < 2 ? 'Ketik minimal 2 huruf' : 'Barang tidak ditemukan. Coba ketik sebagian nama saja.'}</div>
             ) : (
               koreksiHasil.map((p) => (
                 <button key={p.id} onClick={() => simpanKoreksi(r, p)}
@@ -672,7 +690,10 @@ export default function RekapBarangKosong() {
         ))}
       </div>
 
-      {error && <div className="bg-red-50 border border-red-300 text-red-700 rounded-lg p-3 text-sm">Gagal memuat: {error}</div>}
+      {error && <div className="bg-red-50 border border-red-300 text-red-700 rounded-lg p-3 text-sm">
+        <div>Gagal memuat: {error}</div>
+        <button onClick={load} className="mt-2 min-h-10 px-4 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700">Coba lagi</button>
+      </div>}
       {loading && <div className="text-center text-gray-500 py-8">Memuat...</div>}
 
       {/* ---------- FOLLOW-UP ---------- */}
@@ -853,7 +874,7 @@ export default function RekapBarangKosong() {
                           className="w-full border border-gray-300 rounded p-2 text-base sm:text-sm" autoFocus />
                         <div className="mt-1 max-h-56 overflow-y-auto divide-y bg-white rounded border">
                           {koreksiHasil.length === 0 ? (
-                            <div className="p-2 text-xs text-gray-500">Ketik minimal 2 huruf</div>
+                            <div className="p-2 text-xs text-gray-500">{koreksiCari.trim().length < 2 ? 'Ketik minimal 2 huruf' : 'Barang tidak ditemukan. Coba ketik sebagian nama saja.'}</div>
                           ) : (
                             koreksiHasil.map((p) => (
                               <button key={p.id} onClick={() => hubungkanNsku(g.nskuId!, g.nama, p)} className="w-full text-left p-2 text-sm hover:bg-green-50">
