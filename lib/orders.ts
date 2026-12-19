@@ -1,6 +1,18 @@
 import { supabase } from './supabase';
 import { getAccessToken } from './auth';
 
+/** Outlet untuk daftar id tertentu. Jangan ambil semua outlet: Supabase membatasi 1000 baris. */
+async function ambilOutlet(ids: (string | null | undefined)[]) {
+  const unik = [...new Set(ids.filter((x): x is string => !!x))];
+  const UKURAN = 100;
+  const bagian = await Promise.all(
+    Array.from({ length: Math.ceil(unik.length / UKURAN) }, (_, i) =>
+      supabase.from('outlets').select('*').in('id', unik.slice(i * UKURAN, (i + 1) * UKURAN)))
+  );
+  for (const b of bagian) if (b.error) console.error('Gagal memuat outlet:', b.error.message);
+  return bagian.flatMap((b) => b.data ?? []);
+}
+
 export interface OrderItem {
   product_id: string;
   product_name: string;
@@ -333,9 +345,7 @@ export async function getPendingInvoicesByMarketing(marketingId: string) {
 
     // Fetch outlet data
     if (filteredInvoices.length > 0) {
-      const { data: outletsData } = await supabase
-        .from('outlets')
-        .select('*');
+      const outletsData = await ambilOutlet(filteredInvoices.map((i) => i.outlet_id));
 
       // Merge outlet and order data
       const outletMap = new Map((outletsData || []).map(o => [o.id, o]));
@@ -408,11 +418,7 @@ export async function getInvoicesByMarketing(marketingId: string) {
 
     // Fetch outlet data
     if (filteredInvoices.length > 0) {
-      const { data: outletsData } = await supabase
-        .from('outlets')
-        .select('*');
-
-      console.log('Outlets data:', outletsData);
+      const outletsData = await ambilOutlet(filteredInvoices.map((i) => i.outlet_id));
 
       // Merge outlet and order data
       const outletMap = new Map((outletsData || []).map(o => [o.id, o]));
@@ -753,9 +759,7 @@ export async function getPackedInvoices() {
     }
 
     // Fetch outlet data
-    const { data: outletsData } = await supabase
-      .from('outlets')
-      .select('*');
+    const outletsData = await ambilOutlet(invoicesData.map((i) => i.outlet_id));
 
     // Merge outlet data
     const outletMap = new Map((outletsData || []).map(o => [o.id, o]));
@@ -1081,7 +1085,7 @@ export async function getAllInvoicesForAdmin() {
     const outletIds = [...new Set((invoicesData || []).map(inv => inv.outlet_id))];
     const { data: outletsData } = await supabase
       .from('outlets')
-      .select('id, name, NIO')
+      .select('id, name, NIO:nio')
       .in('id', outletIds);
 
     const outletMap = new Map((outletsData || []).map(o => [o.id, o]));

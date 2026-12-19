@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { logOut } from '@/lib/auth';
 import { getInvoicesByMarketing, updateInvoice, getPendingInvoicesByMarketing } from '@/lib/orders';
+import { waktuDb } from '@/lib/waktu';
 import { getOutlets } from '@/lib/export';
 import type { ExportRow } from '@/lib/export';
 import { useAuth, useRoleCheck, useAutoRefresh } from '@/lib/hooks';
@@ -310,7 +311,7 @@ export default function MarketingDashboard() {
     
     return invoiceList.filter((invoice) => {
       // Date filter
-      const invoiceDate = new Date(invoice.created_at || invoice.order_created_at || Date.now());
+      const invoiceDate = waktuDb(invoice.created_at || invoice.order_created_at);
       const isInDateRange = invoiceDate >= start && invoiceDate <= end;
       
       // Search filter
@@ -762,7 +763,7 @@ Halo, berikut adalah detail invoice:
 
 Invoice #${invoice.invoice_number}
 Outlet: ${invoice.outlet?.name || invoice.outlet_id}
-NIO: ${invoice.outlet?.NIO || '-'}
+NIO: ${invoice.outlet?.nio || '-'}
 Jumlah: Rp ${invoice.amount?.toLocaleString('id-ID') || 0}
 Status: ${isBelumRelease(invoice) ? 'BELUM RELEASE (menunggu persetujuan keuangan)' : invoice.status}
 
@@ -968,8 +969,8 @@ Terima kasih!
                     return outletName.includes(searchLower) || orderId.includes(searchLower);
                   })
                   .map((invoice) => {
-                  const orderDate = new Date(invoice.order_created_at || invoice.created_at || Date.now());
-                  const formattedDate = new Date().toLocaleDateString('id-ID', { 
+                  const orderDate = waktuDb(invoice.order_created_at || invoice.created_at);
+                  const formattedDate = orderDate.toLocaleDateString('id-ID', { 
                     day: '2-digit', 
                     month: 'short', 
                     year: 'numeric' 
@@ -991,7 +992,7 @@ Terima kasih!
                         </h3>
                         <p className="text-xs text-gray-400 mt-1">
                           {formattedDate} {formattedTime} • Order ID: {invoice.order_id?.slice(0, 8).toUpperCase()}
-                          {invoice.outlet?.NIO && ` • NIO: ${invoice.outlet.NIO}`}
+                          {invoice.outlet?.nio && ` • NIO: ${invoice.outlet.nio}`}
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -1020,7 +1021,7 @@ Terima kasih!
                       <div>
                         <p className="text-gray-400">Created</p>
                         <p className="text-white">
-                          {new Date(invoice.created_at || Date.now()).toLocaleDateString('id-ID')}
+                          {waktuDb(invoice.created_at).toLocaleDateString('id-ID')}
                         </p>
                       </div>
                     </div>
@@ -1161,7 +1162,7 @@ Terima kasih!
                   .map((invoice) => {
                   // Use order created_at if available, otherwise use invoice created_at
                   const orderDate = invoice.order_created_at || invoice.created_at;
-                  const createdDate = new Date(orderDate || Date.now());
+                  const createdDate = waktuDb(orderDate);
                   const formattedDate = createdDate.toLocaleDateString('id-ID', { 
                     day: '2-digit', 
                     month: 'short', 
@@ -1221,7 +1222,7 @@ Terima kasih!
                       </p>
                       {invoice.status === 'posted' && (
                         <p className="text-xs text-gray-400 mt-2">
-                          Posted: <span className="text-white">{new Date(invoice.created_at || Date.now()).toLocaleDateString('id-ID')} {new Date(invoice.created_at || Date.now()).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
+                          Posted: <span className="text-white">{waktuDb(invoice.created_at).toLocaleDateString('id-ID')} {waktuDb(invoice.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
                         </p>
                       )}
                     </div>
@@ -2134,7 +2135,7 @@ Terima kasih!
                 <p className="text-sm text-gray-400 mb-1">Outlet</p>
                 <p className="text-white">
                   {editingInvoice.outlet?.name || editingInvoice.outlet_id}
-                  {editingInvoice.outlet?.NIO && ` (${editingInvoice.outlet.NIO})`}
+                  {editingInvoice.outlet?.nio && ` (${editingInvoice.outlet.nio})`}
                 </p>
               </div>
 
@@ -2260,7 +2261,7 @@ Terima kasih!
               </div>
               {detailInvoice.status === 'posted' && (
                 <div className="mt-3 text-sm text-gray-300">
-                  Posted: <span className="text-white">{new Date(detailInvoice.created_at || Date.now()).toLocaleDateString('id-ID')} {new Date(detailInvoice.created_at || Date.now()).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
+                  Posted: <span className="text-white">{waktuDb(detailInvoice.created_at).toLocaleDateString('id-ID')} {waktuDb(detailInvoice.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
                 </div>
               )}
             </div>
@@ -2351,7 +2352,7 @@ Terima kasih!
                   <div className="space-y-1 text-blue-200 text-sm">
                     <p><span className="text-blue-300">Petugas:</span> {detailInvoice.packing_officer_name}</p>
                     {detailInvoice.packing_verified_at && typeof detailInvoice.packing_verified_at === 'string' && (
-                      <p><span className="text-blue-300">Waktu Terpacking:</span> {new Date(detailInvoice.packing_verified_at).toLocaleDateString('id-ID')} {new Date(detailInvoice.packing_verified_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</p>
+                      <p><span className="text-blue-300">Waktu Terpacking:</span> {waktuDb(detailInvoice.packing_verified_at).toLocaleDateString('id-ID')} {waktuDb(detailInvoice.packing_verified_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</p>
                     )}
                     {detailInvoice.packing_notes && (
                       <p><span className="text-blue-300">Catatan:</span> {detailInvoice.packing_notes}</p>
@@ -2375,7 +2376,7 @@ Terima kasih!
                   <div className="space-y-1 text-purple-200 text-sm">
                     <p><span className="text-purple-300">Petugas:</span> {detailInvoice.faktur_officer_name}</p>
                     {detailInvoice.faktur_verified_at && typeof detailInvoice.faktur_verified_at === 'string' && (
-                      <p><span className="text-purple-300">Waktu Faktur:</span> {new Date(detailInvoice.faktur_verified_at).toLocaleDateString('id-ID')} {new Date(detailInvoice.faktur_verified_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</p>
+                      <p><span className="text-purple-300">Waktu Faktur:</span> {waktuDb(detailInvoice.faktur_verified_at).toLocaleDateString('id-ID')} {waktuDb(detailInvoice.faktur_verified_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</p>
                     )}
                     {detailInvoice.faktur_notes && (
                       <p><span className="text-purple-300">Catatan:</span> {detailInvoice.faktur_notes}</p>

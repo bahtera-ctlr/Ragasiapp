@@ -929,14 +929,22 @@ export async function batchInsertInvoiceHistory(
  */
 export async function getOutletsByNio(): Promise<{ [nioKey: string]: { id: string; name: string } } | null> {
   try {
-    const { data, error } = await supabase
-      .from('outlets')
-      .select('id, name, nio')
-      .eq('is_active', true);
+    // Per 1000 baris: batas Supabase sekali ambil
+    const data: { id: string; name: string | null; nio: string | null }[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data: bagian, error } = await supabase
+        .from('outlets')
+        .select('id, name, nio')
+        .eq('is_active', true)
+        .order('id')
+        .range(from, from + 999);
 
-    if (error) {
-      console.error('Error fetching outlets:', error);
-      return null;
+      if (error) {
+        console.error('Error fetching outlets:', error);
+        return null;
+      }
+      data.push(...(bagian ?? []));
+      if (!bagian || bagian.length < 1000) break;
     }
 
     // Create a mapping from NIO to outlet info
