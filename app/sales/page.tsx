@@ -79,6 +79,28 @@ type RbkItem = {
   nskuNama?: string;
 };
 
+/** Ringkasan barang kosong + pengganti (harga sesuai cluster outlet), disimpan saat Post Order
+ *  supaya penawaran tetap bisa di-copy setelah keranjang & daftar RBK dikosongkan. */
+type PenawaranBaris = {
+  nama: string;
+  qtyLabel: string;
+  alasan: RbkItem['reason'];
+  nsku: boolean;
+  pengganti: { nama: string; hargaNet: number; satuan: string | null; diskon: number; dosisBeda: boolean; stok: number }[];
+};
+
+const rupiah = (n: number) => `Rp ${Math.round(n).toLocaleString('id-ID')}`;
+
+/** Teks WhatsApp penawaran barang pengganti. null bila tidak ada pengganti sama sekali. */
+function teksPenawaran(namaOutlet: string, baris: PenawaranBaris[]): string | null {
+  const bagian = baris.filter((b) => b.pengganti.length > 0).map((b) => {
+    const daftar = b.pengganti.map((p) => `• ${p.nama} — ${rupiah(p.hargaNet)}${p.satuan ? `/${p.satuan}` : ''}`);
+    return `*${b.nama}* (${b.alasan === 'stok_kurang' ? 'stok kurang' : 'kosong'})\nPengganti:\n${daftar.join('\n')}`;
+  });
+  if (bagian.length === 0) return null;
+  return `Halo ${namaOutlet} 🙏\nBarang berikut sedang tidak tersedia, kami ada pengganti dengan komposisi yang sama:\n\n${bagian.join('\n\n')}\n\nBerkenan diganti dengan yang mana? Terima kasih 🙏`;
+}
+
 function newBatchId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   // Cadangan untuk browser lama
@@ -126,7 +148,11 @@ const [resultModal, setResultModal] = useState<{
     items: CartItem[];
     total: number;
     invoiceCount?: number;
+    shipping?: string;
+    ongkir?: number;
   };
+  /** Outlet & barang kosong yang dicatat ke RBK beserta pengganti yang bisa ditawarkan */
+  rbk?: { outletName: string; cluster: string | null; baris: PenawaranBaris[]; gagal: boolean };
 } | null>(null);
 // ---- Rekap Barang Kosong (RBK) ----
 const [rbkItems, setRbkItems] = useState<RbkItem[]>([]);
@@ -309,7 +335,12 @@ function detectUnitType(unitToken: string): 'box' | 'satuan' | 'strip' {
   return 'satuan';
 }
 
-function parseBulkLine(line: string): { name: string; qty: number; unitType: 'box' | 'satuan' | 'strip' } | null {
+/** Angka di depan baris adalah nomor urut (1, 2, 3, …), bukan jumlah. */
+function pakaiNomorUrut(lines: string[]): boolean {
+  return lines.length >= 3 && lines.every((l, i) => new RegExp(`^\\s*${i + 1}\\s+\\D`).test(l));
+}
+
+function parseBulkLine(line: string, nomorUrut = false): { name: string; qty: number; unitType: 'box' | 'satuan' | 'strip' } | null {
   const cleaned = line
     .replace(/^[\s•\-*]+/, '')   // leading bullets
     .replace(/^\d+[.)]\s+/, '')  // "1. " or "1) " numbered list
@@ -322,6 +353,18 @@ function parseBulkLine(line: string): { name: string; qty: number; unitType: 'bo
   if (xEnd) return { name: xEnd[1].trim(), qty: parseInt(xEnd[2]), unitType: 'strip' };
   const xStart = cleaned.match(/^(\d+)\s*[xX]\s+(.+)$/);
   if (xStart) return { name: xStart[2].trim(), qty: parseInt(xStart[1]), unitType: 'strip' };
+
+  // Jumlah di depan: "3 box meloxicam 15" → 3 box (15 itu dosis, bukan jumlah)
+  const depan = cleaned.match(/^(\d+)\s*([a-z]+)\.?\s+(.+)$/i);
+  if (depan && QTY_UNIT_RE.test(depan[2]) && +depan[1] > 0 && +depan[1] <= 9999) {
+    return { name: depan[3].trim(), qty: parseInt(depan[1]), unitType: detectUnitType(depan[2]) };
+  }
+  // "1 ketoprofen 50" → 1. Tidak berlaku bila ada jumlah bersatuan di belakang atau angka depan hanya nomor urut.
+  const polos = nomorUrut ? null : cleaned.match(/^(\d+)\s+([a-z].+)$/i);
+  if (polos && !DOSAGE_UNIT.test(polos[2].split(/\s/)[0]) && +polos[1] > 0 && +polos[1] <= 9999
+    && ![...polos[2].matchAll(/\d\s*([a-z]+)/gi)].some((x) => QTY_UNIT_RE.test(x[1]))) {
+    return { name: polos[2].trim(), qty: parseInt(polos[1]), unitType: 'strip' };
+  }
 
   // Handle "1boc", "3btl", "10tube" — number glued to qty unit without space
   const glued = cleaned.match(GLUED_QTY);
@@ -430,8 +473,9 @@ function handleBulkAdd() {
 
   const orderedItems: BulkCartItem[] = [];
 
+  const nomorUrut = pakaiNomorUrut(lines);
   lines.forEach((line) => {
-    const parsed = parseBulkLine(line);
+    const parsed = parseBulkLine(line, nomorUrut);
     if (!parsed) return;
 
     const { name: productName, qty: rawQty, unitType } = parsed;
@@ -1028,6 +1072,9 @@ function handleAddItem() {
     if (!lanjut) return;
   }
 
+  // Catat penawaran pengganti SEKARANG (sebelum keranjang & daftar RBK dikosongkan)
+  const penawaran = rbkItems.length > 0 ? barisPenawaran(rbkItems) : [];
+
   setSubmitting(true);
   try {
   // ---- Hanya barang kosong (tidak ada order) ----
@@ -1045,6 +1092,7 @@ function handleAddItem() {
       type: "success",
       title: "Barang Kosong Tercatat",
       message: `📋 ${rbk.count} barang kosong dari ${selectedOutlet.name} dicatat ke Rekap Barang Kosong.`,
+      rbk: { outletName: selectedOutlet.name, cluster: selectedOutlet.cluster, baris: penawaran, gagal: false },
     });
     setTimeout(resetAfterSubmit, 100);
     return;
@@ -1129,18 +1177,16 @@ function handleAddItem() {
     items: cart,
     total: total + ongkir,
     invoiceCount: chunks.length,
+    shipping: shippingRequest,
+    ongkir,
   };
 
   const messages: string[] = [];
   if (chunks.length > 1) {
     messages.push(`${cart.length} item dipecah otomatis menjadi ${chunks.length} invoice untuk ${selectedOutlet.name}.`);
   }
-  if (rbkItems.length > 0) {
-    messages.push(
-      rbk.error
-        ? `⚠️ ${rbkItems.length} barang kosong GAGAL dicatat ke RBK (${rbk.error}). Daftar barang kosong masih ada di layar — tekan "Simpan ke RBK" lagi.`
-        : `📋 ${rbk.count} barang kosong dicatat ke Rekap Barang Kosong.`
-    );
+  if (rbkItems.length > 0 && rbk.error) {
+    messages.push(`⚠️ ${rbkItems.length} barang kosong GAGAL dicatat ke RBK (${rbk.error}). Daftar barang kosong masih ada di layar — tekan "Simpan ke RBK" lagi.`);
   }
 
   setResultModal({
@@ -1150,6 +1196,7 @@ function handleAddItem() {
       : "Order Berhasil!",
     message: messages.length > 0 ? messages.join("\n") : undefined,
     orderData: orderData,
+    rbk: penawaran.length > 0 ? { outletName: selectedOutlet.name, cluster: selectedOutlet.cluster, baris: penawaran, gagal: !!rbk.error } : undefined,
   });
 
   // Kurangi stok produk secara lokal — tidak perlu full refetch
@@ -1254,6 +1301,35 @@ function saranPengganti(item: RbkItem): { product: Product; sisa: number; dosisB
       const diskon = getDiscount(selectedOutlet?.cluster ?? null, x.product, Math.max(1, Math.min(qtyMinta, x.sisa)));
       return { ...x, diskon, hargaNet: Math.round(x.product.price * (1 - diskon / 100)) };
     });
+}
+
+/** Ringkas barang kosong + pengganti (harga sesuai cluster outlet) untuk penawaran. */
+function barisPenawaran(items: RbkItem[]): PenawaranBaris[] {
+  return items.map((item) => ({
+    nama: item.product?.name ?? item.nskuNama ?? item.inputName,
+    qtyLabel: `${item.qty.toLocaleString('id-ID')} ${item.satuanLabel}`,
+    alasan: item.reason,
+    nsku: !item.product && !!item.nsku,
+    pengganti: saranPengganti(item).map(({ product: p, hargaNet, diskon, dosisBeda, sisa }) => ({
+      nama: p.name, hargaNet, satuan: p.satuan, diskon, dosisBeda, stok: sisa,
+    })),
+  }));
+}
+
+/** Copy teks penawaran ke clipboard (untuk dikirim ke outlet lewat WhatsApp). */
+function copyPenawaran(namaOutlet: string, baris: PenawaranBaris[]) {
+  const teks = teksPenawaran(namaOutlet, baris);
+  if (!teks) return;
+  const jumlah = baris.filter((b) => b.pengganti.length > 0).length;
+  navigator.clipboard.writeText(teks).then(
+    () => showNotification(jumlah > 1 ? `Penawaran pengganti untuk ${jumlah} barang disalin` : "Penawaran pengganti disalin", "success"),
+    () => showNotification("Gagal menyalin teks", "error")
+  );
+}
+
+/** Salin penawaran barang pengganti (nama + harga sesuai cluster outlet) untuk dikirim ke outlet. */
+function salinPengganti(items: RbkItem[]) {
+  copyPenawaran(selectedOutlet?.name ?? '', barisPenawaran(items));
 }
 
 /** Masukkan barang pengganti ke keranjang. Barang asli TETAP dicatat di RBK. */
@@ -1679,6 +1755,15 @@ const filteredProducts = useMemo(() => cariBarang(productSearch, indeksBarang, 6
       Barang di bawah <strong>tidak masuk order/invoice</strong>. Saat disimpan, semuanya dicatat ke Rekap Barang Kosong
       agar bisa ditawarkan lagi ketika stok tersedia.
     </p>
+    {rbkItems.filter((r) => saranPengganti(r).length > 0).length > 1 && (
+      <button
+        type="button"
+        onClick={() => salinPengganti(rbkItems)}
+        className="mb-3 w-full sm:w-auto min-h-11 px-4 rounded-lg bg-green-700 text-white text-sm font-semibold hover:bg-green-800"
+      >
+        📋 Copy semua penawaran pengganti
+      </button>
+    )}
     <div className="space-y-2">
       {rbkItems.map((item) => {
         const isNsku = !item.product && !!item.nsku;
@@ -1722,7 +1807,16 @@ const filteredProducts = useMemo(() => cariBarang(productSearch, indeksBarang, 6
               if (saran.length === 0) return null;
               return (
                 <div className="mt-2 rounded-lg bg-green-50 border border-green-200 p-2">
-                  <div className="text-xs font-semibold text-green-800 mb-1.5">💊 Pengganti (komposisi sama, stok ready) — klik untuk masuk keranjang:</div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="text-xs font-semibold text-green-800">💊 Pengganti (komposisi sama, stok ready) — klik untuk masuk keranjang:</div>
+                    <button
+                      type="button"
+                      onClick={() => salinPengganti([item])}
+                      className="shrink-0 min-h-10 px-3 rounded-lg border border-green-600 bg-white text-sm font-semibold text-green-800 hover:bg-green-100"
+                    >
+                      📋 Copy
+                    </button>
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
                     {saran.map(({ product: sp, sisa, dosisBeda, hargaNet }) => (
                       <button
@@ -1936,6 +2030,103 @@ const filteredProducts = useMemo(() => cariBarang(productSearch, indeksBarang, 6
                   )}
                 </div>
 
+                {resultModal.orderData && (() => {
+                  const od = resultModal.orderData;
+                  const hargaAsli = (it: CartItem) => (it.isCustom ? it.customPrice : it.product?.price) || 0;
+                  const hemat = od.items.reduce((s, it) => s + hargaAsli(it) * (it.discount / 100) * it.qty, 0);
+                  return (
+                    <div className="grid grid-cols-2 gap-2 text-sm">
+                      <div className="col-span-2 rounded-xl bg-green-50 border border-green-200 px-3 py-2.5">
+                        <div className="text-gray-600">Total order</div>
+                        <div className="text-2xl font-bold text-green-800">{rupiah(od.total)}</div>
+                        {hemat > 0 && <div className="text-green-700">Hemat diskon {rupiah(hemat)}</div>}
+                      </div>
+                      <div className="rounded-xl border border-gray-200 px-3 py-2">
+                        <div className="text-gray-600">Barang</div>
+                        <div className="font-bold">{od.items.length} item</div>
+                      </div>
+                      <div className="rounded-xl border border-gray-200 px-3 py-2">
+                        <div className="text-gray-600">Invoice</div>
+                        <div className="font-bold">{od.invoiceCount ?? 1} invoice</div>
+                      </div>
+                      <div className="col-span-2 rounded-xl border border-gray-200 px-3 py-2">
+                        <div className="text-gray-600">Pengiriman</div>
+                        <div className="font-bold">
+                          {od.shipping || '-'}{(od.ongkir ?? 0) > 0 ? ` · ongkir ${rupiah(od.ongkir!)}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {resultModal.rbk && (() => {
+                  const { outletName, cluster, baris, gagal } = resultModal.rbk;
+                  const adaPengganti = baris.filter((b) => b.pengganti.length > 0);
+                  const labelAlasan = (b: PenawaranBaris) =>
+                    b.nsku ? 'NSKU' : b.alasan === 'stok_kurang' ? 'Stok kurang' : b.alasan === 'tidak_dikenali' ? 'Belum dikenali' : 'Kosong';
+                  return (
+                    <div className={`rounded-xl border overflow-hidden ${gagal ? 'border-red-300' : 'border-amber-300'}`}>
+                      <div className={`px-3 py-2.5 border-b ${gagal ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200'}`}>
+                        <div className="font-bold">
+                          {gagal ? `⚠️ ${baris.length} barang kosong belum tercatat` : `📋 ${baris.length} barang kosong dicatat ke RBK`}
+                        </div>
+                        <div className="text-sm text-gray-700">
+                          {adaPengganti.length > 0
+                            ? `${adaPengganti.length} barang punya pengganti (komposisi sama, stok ready). Harga sudah sesuai cluster ${cluster || 'outlet'}.`
+                            : 'Belum ada pengganti dengan komposisi sama yang stoknya ready.'}
+                        </div>
+                        {adaPengganti.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => copyPenawaran(outletName, baris)}
+                            className="mt-2 w-full min-h-11 rounded-lg bg-green-700 text-white text-sm font-semibold hover:bg-green-800"
+                          >
+                            📋 Copy teks penawaran {adaPengganti.length > 1 ? `(${adaPengganti.length} barang)` : ''}
+                          </button>
+                        )}
+                      </div>
+                      <ul className="divide-y divide-gray-200">
+                        {baris.map((b, i) => (
+                          <li key={i} className="px-3 py-2.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-sm font-semibold break-words">{b.nama}</div>
+                                <div className="text-xs text-gray-600">
+                                  {b.qtyLabel} ·{' '}
+                                  <span className={b.alasan === 'stok_kurang' ? 'text-amber-700 font-semibold' : 'text-red-700 font-semibold'}>{labelAlasan(b)}</span>
+                                </div>
+                              </div>
+                              {b.pengganti.length > 0 && adaPengganti.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => copyPenawaran(outletName, [b])}
+                                  className="shrink-0 min-h-9 px-3 rounded-lg border border-green-600 bg-white text-xs font-semibold text-green-800 hover:bg-green-50"
+                                >
+                                  📋 Copy
+                                </button>
+                              )}
+                            </div>
+                            {b.pengganti.length > 0 && (
+                              <ul className="mt-1.5 space-y-1">
+                                {b.pengganti.map((p, j) => (
+                                  <li key={j} className="flex justify-between gap-3 rounded-lg bg-green-50 px-2 py-1.5 text-xs">
+                                    <span className="min-w-0 break-words">
+                                      <span className="font-semibold text-green-900">{p.nama}</span>
+                                      {p.dosisBeda && <span className="ml-1 text-amber-700">(dosis beda)</span>}
+                                      <span className="block text-gray-500">stok {p.stok.toLocaleString('id-ID')}{p.diskon > 0 ? ` · disc ${p.diskon.toLocaleString('id-ID')}%` : ''}</span>
+                                    </span>
+                                    <span className="font-semibold whitespace-nowrap text-green-800">{rupiah(p.hargaNet)}{p.satuan ? `/${p.satuan}` : ''}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })()}
+
                 {resultModal.orderData && (
                   <div className="border border-gray-200 rounded-xl overflow-hidden">
                     <div className="bg-gray-50 px-3 py-2.5 border-b border-gray-200">
@@ -1952,18 +2143,24 @@ const filteredProducts = useMemo(() => cariBarang(productSearch, indeksBarang, 6
                             <div className="text-sm font-semibold break-words">{item.isCustom ? item.customName : item.product?.name}</div>
                             <div className="flex justify-between gap-3 text-sm">
                               <span className="text-gray-600">
-                                {item.qty.toLocaleString('id-ID')} {item.product?.satuan || ''} × Rp {Math.round(net).toLocaleString('id-ID')}
+                                {item.qty.toLocaleString('id-ID')} {item.product?.satuan || ''} × {rupiah(net)}
                                 {item.discount > 0 && ` (−${item.discount.toLocaleString('id-ID')}%)`}
                               </span>
-                              <span className="font-semibold whitespace-nowrap">Rp {Math.round(net * item.qty).toLocaleString('id-ID')}</span>
+                              <span className="font-semibold whitespace-nowrap">{rupiah(net * item.qty)}</span>
                             </div>
                           </li>
                         );
                       })}
+                      {(resultModal.orderData.ongkir ?? 0) > 0 && (
+                        <li className="px-3 py-2.5 flex justify-between gap-3 text-sm">
+                          <span className="text-gray-600">Ongkos Kirim ({resultModal.orderData.shipping})</span>
+                          <span className="font-semibold whitespace-nowrap">{rupiah(resultModal.orderData.ongkir!)}</span>
+                        </li>
+                      )}
                     </ul>
                     <div className="flex justify-between items-baseline px-3 py-3 bg-green-50 border-t border-gray-200">
                       <span className="font-semibold">Total order</span>
-                      <span className="text-xl font-bold text-green-800">Rp {Math.round(resultModal.orderData.total).toLocaleString('id-ID')}</span>
+                      <span className="text-xl font-bold text-green-800">{rupiah(resultModal.orderData.total)}</span>
                     </div>
                   </div>
                 )}
