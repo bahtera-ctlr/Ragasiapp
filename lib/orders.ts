@@ -294,73 +294,61 @@ export async function getInvoices(filters?: {
   }
 }
 
-// GET PENDING INVOICES BY MARKETING ID (draft/posted - not yet released by finance)
-export async function getPendingInvoicesByMarketing(marketingId: string) {
-  try {
-    // Fetch all invoices with draft/posted status (pending finance review)
-    const { data: invoicesData, error: invoicesError } = await supabase
-      .from('invoices')
-      .select('*')
-      .in('status', ['draft', 'posted'])
-      .order('created_at', { ascending: false });
-
-    if (invoicesError) {
-      console.error('Error fetching pending invoices:', invoicesError);
-      return { error: invoicesError.message, data: null };
-    }
-
-    if (!invoicesData || invoicesData.length === 0) {
-      return { data: [], error: null };
-    }
-
-    // Get the order IDs from invoices
-    const orderIds = [...new Set(invoicesData.map(inv => inv.order_id))];
-
-    if (orderIds.length === 0) {
-      return { data: [], error: null };
-    }
-
-    // Fetch orders to filter by marketing_id AND get order created_at, items and shipping_request
-    const { data: ordersData, error: ordersError } = await supabase
+/**
+ * Invoice milik satu marketing dengan status tertentu, lengkap dengan outlet & data order.
+ * Dibaca per halaman (Supabase memberi maks 1000 baris per query) supaya total tidak terpotong.
+ */
+async function ambilInvoiceMarketing(marketingId: string, statuses: string[]) {
+  const HALAMAN = 1000;
+  type OrderRingkas = { id: string; created_at: string; items: unknown; shipping_request: string | null };
+  const orders: OrderRingkas[] = [];
+  for (let dari = 0; ; dari += HALAMAN) {
+    const { data, error } = await supabase
       .from('orders')
       .select('id, created_at, items, shipping_request')
       .eq('marketing_id', marketingId)
-      .in('id', orderIds);
+      .order('id')
+      .range(dari, dari + HALAMAN - 1);
+    if (error) return { error: error.message, data: null };
+    orders.push(...((data ?? []) as OrderRingkas[]));
+    if (!data || data.length < HALAMAN) break;
+  }
+  if (orders.length === 0) return { data: [], error: null };
 
-    if (ordersError) {
-      console.error('Error fetching orders:', ordersError);
-      return { error: ordersError.message, data: null };
-    }
+  const orderMap = new Map(orders.map((o) => [o.id, o]));
+  const ids = orders.map((o) => o.id);
+  const UKURAN = 100;
+  const bagian = await Promise.all(
+    Array.from({ length: Math.ceil(ids.length / UKURAN) }, (_, i) =>
+      supabase.from('invoices').select('*').in('status', statuses).in('order_id', ids.slice(i * UKURAN, (i + 1) * UKURAN)))
+  );
+  const gagal = bagian.find((x) => x.error);
+  if (gagal?.error) return { error: gagal.error.message, data: null };
+  const invoices = bagian
+    .flatMap((x) => x.data ?? [])
+    .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
+  if (invoices.length === 0) return { data: [], error: null };
 
-    if (!ordersData || ordersData.length === 0) {
-      return { data: [], error: null };
-    }
-
-    // Filter invoices to only those with matching orders
-    const matchingOrderIds = ordersData.map(o => o.id);
-    const orderMap = new Map(ordersData.map(o => [o.id, o]));
-    const filteredInvoices = invoicesData.filter(inv => 
-      matchingOrderIds.includes(inv.order_id)
-    );
-
-    // Fetch outlet data
-    if (filteredInvoices.length > 0) {
-      const outletsData = await ambilOutlet(filteredInvoices.map((i) => i.outlet_id));
-
-      // Merge outlet and order data
-      const outletMap = new Map((outletsData || []).map(o => [o.id, o]));
-      const enhancedData = filteredInvoices.map(invoice => ({
+  const outletMap = new Map((await ambilOutlet(invoices.map((i) => i.outlet_id))).map((o) => [o.id, o]));
+  return {
+    data: invoices.map((invoice) => {
+      const order = orderMap.get(invoice.order_id);
+      return {
         ...invoice,
         outlet: outletMap.get(invoice.outlet_id) || null,
-        order_created_at: orderMap.get(invoice.order_id)?.created_at || invoice.created_at,
-        items: orderMap.get(invoice.order_id)?.items || [],
-        shipping_request: orderMap.get(invoice.order_id)?.shipping_request || null
-      }));
+        order_created_at: order?.created_at || invoice.created_at,
+        items: order?.items || [],
+        shipping_request: order?.shipping_request || null,
+      };
+    }),
+    error: null,
+  };
+}
 
-      return { data: enhancedData, error: null };
-    }
-
-    return { data: [], error: null };
+// GET PENDING INVOICES BY MARKETING ID (draft/posted - not yet released by finance)
+export async function getPendingInvoicesByMarketing(marketingId: string) {
+  try {
+    return await ambilInvoiceMarketing(marketingId, ['draft', 'posted']);
   } catch (error) {
     console.error('Error in getPendingInvoicesByMarketing:', error);
     return { error: String(error), data: null };
@@ -370,70 +358,7 @@ export async function getPendingInvoicesByMarketing(marketingId: string) {
 // GET INVOICES BY MARKETING ID - WITH OUTLET INFO (RELEASED/REJECTED/PAID)
 export async function getInvoicesByMarketing(marketingId: string) {
   try {
-    // Fetch all invoices with released/rejected/paid status first
-    const { data: invoicesData, error: invoicesError } = await supabase
-      .from('invoices')
-      .select('*')
-      .in('status', ['released', 'rejected', 'paid'])
-      .order('created_at', { ascending: false });
-
-    if (invoicesError) {
-      console.error('Error fetching invoices:', invoicesError);
-      return { error: invoicesError.message, data: null };
-    }
-
-    if (!invoicesData || invoicesData.length === 0) {
-      return { data: [], error: null };
-    }
-
-    // Get the order IDs from invoices
-    const orderIds = [...new Set(invoicesData.map(inv => inv.order_id))];
-
-    if (orderIds.length === 0) {
-      return { data: [], error: null };
-    }
-
-    // Fetch orders to filter by marketing_id AND get order created_at, items and shipping_request
-    const { data: ordersData, error: ordersError } = await supabase
-      .from('orders')
-      .select('id, created_at, items, shipping_request')
-      .eq('marketing_id', marketingId)
-      .in('id', orderIds);
-
-    if (ordersError) {
-      console.error('Error fetching orders:', ordersError);
-      return { error: ordersError.message, data: null };
-    }
-
-    if (!ordersData || ordersData.length === 0) {
-      return { data: [], error: null };
-    }
-
-    // Filter invoices to only those with matching orders
-    const matchingOrderIds = ordersData.map(o => o.id);
-    const orderMap = new Map(ordersData.map(o => [o.id, o]));
-    const filteredInvoices = invoicesData.filter(inv => 
-      matchingOrderIds.includes(inv.order_id)
-    );
-
-    // Fetch outlet data
-    if (filteredInvoices.length > 0) {
-      const outletsData = await ambilOutlet(filteredInvoices.map((i) => i.outlet_id));
-
-      // Merge outlet and order data
-      const outletMap = new Map((outletsData || []).map(o => [o.id, o]));
-      const enhancedData = filteredInvoices.map(invoice => ({
-        ...invoice,
-        outlet: outletMap.get(invoice.outlet_id) || null,
-        order_created_at: orderMap.get(invoice.order_id)?.created_at || invoice.created_at,
-        items: orderMap.get(invoice.order_id)?.items || [],
-        shipping_request: orderMap.get(invoice.order_id)?.shipping_request || null
-      }));
-
-      return { data: enhancedData, error: null };
-    }
-
-    return { data: [], error: null };
+    return await ambilInvoiceMarketing(marketingId, ['released', 'rejected', 'paid']);
   } catch (error) {
     console.error('Error in getInvoicesByMarketing:', error);
     return { error: String(error), data: null };

@@ -18,6 +18,7 @@ import { getSalesReport } from '@/lib/sales-report';
 import InvoiceAgingTable from '@/app/components/InvoiceAgingTable';
 import DaftarHargaTable from '@/app/components/DaftarHargaTable';
 import RekapBarangKosong from '@/app/components/RekapBarangKosong';
+import UbahItemOrder from '@/app/components/UbahItemOrder';
 
 type MarketingInvoice = {
   id: string;
@@ -191,12 +192,15 @@ export default function MarketingDashboard() {
   
   // Search state
   const [searchSalesOrder, setSearchSalesOrder] = useState('');
+  // Periode ringkasan Release / Reject / Pending di tab Sales Pending
+  const [periodeRingkas, setPeriodeRingkas] = useState<'today' | 'month' | 'all'>('month');
   const [searchInvoices, setSearchInvoices] = useState('');
   
   // Edit invoice modal state
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingInvoice, setEditingInvoice] = useState<MarketingInvoice | null>(null);
-  const [editAmount, setEditAmount] = useState(0);
+  // Invoice yang barangnya sedang diubah (± Item)
+  const [ubahItemInvoice, setUbahItemInvoice] = useState<MarketingInvoice | null>(null);
   const [editNotes, setEditNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
@@ -324,10 +328,32 @@ export default function MarketingDashboard() {
     });
   };
 
-  // Calculate total amount from filtered invoices
+  // Total nilai invoice yang di-release (termasuk paid). Invoice yang di-reject TIDAK dihitung.
   const calculateTotalAmount = (invoiceList: MarketingInvoice[], searchTerm: string): number => {
-    return getFilteredInvoices(invoiceList, searchTerm).reduce((sum, invoice) => sum + (invoice.amount || 0), 0);
+    return getFilteredInvoices(invoiceList, searchTerm)
+      .filter((invoice) => invoice.status !== 'rejected')
+      .reduce((sum, invoice) => sum + (invoice.amount || 0), 0);
   };
+
+  // Ringkasan Release / Reject / Pending (berdasarkan tanggal order)
+  const ringkasan = useMemo(() => {
+    const sekarang = new Date();
+    const awal =
+      periodeRingkas === 'today' ? new Date(sekarang.getFullYear(), sekarang.getMonth(), sekarang.getDate())
+      : periodeRingkas === 'month' ? new Date(sekarang.getFullYear(), sekarang.getMonth(), 1)
+      : null;
+    const masuk = (inv: MarketingInvoice) => !awal || waktuDb(inv.order_created_at || inv.created_at) >= awal;
+    const hitung = (list: MarketingInvoice[]) => ({
+      jumlah: list.length,
+      total: list.reduce((s, inv) => s + (inv.amount || 0), 0),
+    });
+    const selesai = invoices.filter(masuk);
+    return {
+      release: hitung(selesai.filter((inv) => inv.status === 'released' || inv.status === 'paid')),
+      reject: hitung(selesai.filter((inv) => inv.status === 'rejected')),
+      pending: hitung(pendingInvoices.filter(masuk)),
+    };
+  }, [invoices, pendingInvoices, periodeRingkas]);
 
   const fetchOrders = useCallback(async () => {
     if (!user) return;
@@ -335,14 +361,15 @@ export default function MarketingDashboard() {
     setIsLoading(true);
     try {
       if (tab === 'sales') {
-        // Fetch pending invoices (draft/posted - not yet released by finance)
-        const result = await getPendingInvoicesByMarketing(user.id);
-
-        if (result.error) {
-          console.error(result.error);
-        } else {
-          setPendingInvoices(result.data || []);
-        }
+        // Pending (draft/posted) + released/rejected/paid untuk ringkasan Release / Reject / Pending
+        const [pending, selesai] = await Promise.all([
+          getPendingInvoicesByMarketing(user.id),
+          getInvoicesByMarketing(user.id),
+        ]);
+        if (pending.error) console.error(pending.error);
+        else setPendingInvoices(pending.data || []);
+        if (selesai.error) console.error(selesai.error);
+        else setInvoices(selesai.data || []);
       } else {
         // Fetch released/rejected/paid invoices
         const result = await getInvoicesByMarketing(user.id);
@@ -685,7 +712,6 @@ export default function MarketingDashboard() {
 
   const openEditModal = (invoice: MarketingInvoice) => {
     setEditingInvoice(invoice);
-    setEditAmount(invoice.amount || 0);
     setEditNotes(invoice.notes || '');
     setShowEditModal(true);
   };
@@ -693,7 +719,6 @@ export default function MarketingDashboard() {
   const closeEditModal = () => {
     setShowEditModal(false);
     setEditingInvoice(null);
-    setEditAmount(0);
     setEditNotes('');
   };
 
@@ -729,22 +754,19 @@ export default function MarketingDashboard() {
   };
 
   const handleSaveInvoice = async () => {
-    if (!editingInvoice || !editAmount) {
-      alert('Amount harus diisi');
-      return;
-    }
+    if (!editingInvoice) return;
 
     setIsSaving(true);
     try {
+      // Hanya catatan. Nilai invoice mengikuti barang (diubah lewat ± Item).
       const result = await updateInvoice(editingInvoice.id, {
-        amount: editAmount,
         notes: editNotes,
       });
 
       if (result.error) {
-        alert('Gagal update invoice: ' + result.error);
+        alert('Gagal menyimpan catatan: ' + result.error);
       } else {
-        alert('Invoice berhasil diupdate!');
+        alert('Catatan tersimpan');
         closeEditModal();
         fetchOrders(); // Refresh data
       }
@@ -942,6 +964,45 @@ Terima kasih!
               subtitle={`Total: ${pendingInvoices.length} invoice pending`}
             />
 
+            {/* Ringkasan Release / Reject / Pending */}
+            <div className="mb-6">
+              <div className="flex flex-wrap items-center gap-2 mb-3">
+                <span className="text-sm text-gray-400">Periode:</span>
+                {([['today', 'Hari ini'], ['month', 'Bulan ini'], ['all', 'Semua']] as const).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setPeriodeRingkas(k)}
+                    className={`min-h-9 px-3 rounded-lg text-sm font-medium transition-colors ${
+                      periodeRingkas === k ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {([
+                  { key: 'release', label: '✓ Release', data: ringkasan.release, warna: 'border-green-700 bg-green-950/40 text-green-400', ke: 'invoices' },
+                  { key: 'reject', label: '✗ Reject', data: ringkasan.reject, warna: 'border-red-800 bg-red-950/40 text-red-400', ke: 'invoices' },
+                  { key: 'pending', label: '⏳ Pending', data: ringkasan.pending, warna: 'border-yellow-700 bg-yellow-950/30 text-yellow-400', ke: null },
+                ] as const).map((c) => (
+                  <button
+                    key={c.key}
+                    type="button"
+                    disabled={!c.ke}
+                    onClick={() => c.ke && setTab(c.ke)}
+                    className={`text-left rounded-lg border p-4 ${c.warna} ${c.ke ? 'hover:brightness-125 cursor-pointer' : 'cursor-default'}`}
+                  >
+                    <div className="text-sm font-semibold">{c.label}</div>
+                    <div className="text-2xl font-bold text-white mt-1">Rp {Math.round(c.data.total).toLocaleString('id-ID')}</div>
+                    <div className="text-xs text-gray-400 mt-0.5">{c.data.jumlah} invoice</div>
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-gray-500 mt-2">Dihitung dari tanggal order. Invoice yang di-reject tidak ikut dalam total sales.</p>
+            </div>
+
             {/* Search Input */}
             <div className="mb-6">
               <input
@@ -1042,7 +1103,7 @@ Terima kasih!
                           onClick={() => openEditModal(invoice)}
                           className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors text-sm"
                         >
-                          ✎ Edit
+                          📝 Catatan
                         </button>
                       )}
                       <button
@@ -1057,6 +1118,14 @@ Terima kasih!
                       >
                         📥 PDF
                       </button>
+                      {isBelumRelease(invoice) && (
+                        <button
+                          onClick={() => setUbahItemInvoice(invoice)}
+                          className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors text-sm font-semibold"
+                        >
+                          ± Item
+                        </button>
+                      )}
                     </div>
                   </div>
                   );
@@ -1064,6 +1133,18 @@ Terima kasih!
               </div>
             )}
           </div>
+        )}
+
+        {ubahItemInvoice && (
+          <UbahItemOrder
+            invoice={ubahItemInvoice}
+            onClose={() => setUbahItemInvoice(null)}
+            onSaved={(pesan) => {
+              setUbahItemInvoice(null);
+              alert(pesan);
+              fetchOrders();
+            }}
+          />
         )}
 
         {/* Invoices Tab */}
@@ -1144,7 +1225,7 @@ Terima kasih!
 
             {/* Total Amount Display */}
             <div className="mb-6 bg-gradient-to-r from-gray-900 to-gray-800 border border-gray-700 rounded-lg p-4">
-              <p className="text-gray-400 text-sm mb-1">Total Nilai Orderan Tercetak:</p>
+              <p className="text-gray-400 text-sm mb-1">Total Nilai Orderan Release (tanpa yang di-reject):</p>
               <p className="text-3xl font-bold text-green-400">
                 Rp {calculateTotalAmount(invoices, searchInvoices).toLocaleString('id-ID')}
               </p>
@@ -2123,7 +2204,7 @@ Terima kasih!
         <div className="fixed inset-0 bg-black/60 flex items-end sm:items-center justify-center z-50">
           <div className="bg-gray-900 border-t sm:border border-gray-800 rounded-t-2xl sm:rounded-2xl p-5 sm:p-8 w-full sm:max-w-md max-h-[92vh] overflow-y-auto">
             <div className="sm:hidden w-10 h-1 bg-gray-600 rounded-full mx-auto -mt-2 mb-4" />
-            <h2 className="text-xl font-bold mb-4 text-white">Edit Invoice</h2>
+            <h2 className="text-xl font-bold mb-4 text-white">Catatan Invoice</h2>
             
             <div className="space-y-4 mb-6">
               <div>
@@ -2151,15 +2232,9 @@ Terima kasih!
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-white mb-2">
-                  Amount *
-                </label>
-                <input
-                  type="number"
-                  value={editAmount}
-                  onChange={(e) => setEditAmount(Number(e.target.value))}
-                  className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-blue-600"
-                />
+                <p className="text-sm text-gray-400 mb-1">Nilai Invoice</p>
+                <p className="text-white font-semibold">Rp {Math.round(editingInvoice.amount || 0).toLocaleString('id-ID')}</p>
+                <p className="text-xs text-gray-500 mt-0.5">Untuk mengubah barang/jumlah, pakai tombol ± Item.</p>
               </div>
 
               <div>
@@ -2179,7 +2254,7 @@ Terima kasih!
             <div className="text-xs text-gray-500 mb-6">
               {editingInvoice.status === 'released' 
                 ? '🔒 Invoice sudah di-release, tidak dapat di-edit'
-                : '📝 Perubahan hanya dapat dilakukan sebelum invoice di-release'}
+                : '📝 Catatan bisa diubah selama invoice belum di-release'}
             </div>
 
             <div className="flex gap-3">
