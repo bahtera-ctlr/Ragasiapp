@@ -42,3 +42,19 @@ export function teksPenawaranPromo(jenis: JenisPromo, namaOutlet: string, barang
   });
   return `Halo ${namaOutlet} 🙏\n${pembuka[jenis]}\n\n${baris.join('\n')}\n\nMau diorderkan? Terima kasih 🙏`;
 }
+
+/** Jenis order promo dari isi order (tiap barang order promo membawa tanda promo: 'TP' / 'FL'). */
+export function jenisOrderDariItems(items: unknown): 'TP' | 'FL' | null {
+  let list: unknown = items;
+  if (typeof list === 'string') {
+    try { list = JSON.parse(list); } catch { return null; }
+  }
+  if (!Array.isArray(list)) return null;
+  for (const it of list) {
+    const promo = (it as { promo?: unknown })?.promo;
+    if (promo === 'TP' || promo === 'FL') return promo;
+  }
+  return null;
+}
+
+export const LABEL_ORDER_PROMO: Record<'TP' | 'FL', string> = { TP: 'PROMO TP', FL: 'FLASH SALE (FL)' };

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { logOut } from '@/lib/auth';
+import LabelPromo from '@/app/components/LabelPromo';
 import { getInvoices, releaseInvoice, rejectInvoice } from '@/lib/orders';
 import { getEmployees, createEmployee, updateEmployee, deleteEmployee, Employee } from '@/lib/employees';
 import { getReleasedInvoicesReport, calculateGroupedSum, exportInvoicesToCSV, downloadCSV, ReleasedInvoiceReport } from '@/lib/invoice-report';
@@ -684,6 +685,7 @@ Generated: ${new Date().toLocaleString('id-ID')}
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5 ml-2">
+                        <LabelPromo items={invoice.items} />
                         {!!invoice.pb && (
                           <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-purple-700 text-white tracking-widest">PB</span>
                         )}

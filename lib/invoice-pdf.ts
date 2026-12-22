@@ -1,4 +1,5 @@
 import { jsPDF, GState } from 'jspdf';
+import { jenisOrderDariItems, LABEL_ORDER_PROMO } from './promo';
 
 interface InvoiceItem {
   product_name?: string;
@@ -152,7 +153,8 @@ export function generateInvoicePDF(invoice: InvoiceForPDF): void {
     pdf.text(`ME      : ${outlet.me || '-'}`,                              margin + 4, y + 27);
     pdf.text(`Cluster : ${outlet.cluster || '-'}`,                         margin + 4, y + 33);
     pdf.text(`Tempo   : ${outlet.top_hari != null ? `${outlet.top_hari} hari` : '-'}`, margin + 4, y + 39);
-    pdf.text(`Status  : ${invoice.pb ? 'PB (Promo Bundling)' : 'Regular'}`,margin + 4, y + 45);
+    const promo = jenisOrderDariItems(invoice.items);
+    pdf.text(`Status  : ${promo ? LABEL_ORDER_PROMO[promo] : invoice.pb ? 'PB (Promo Bundling)' : 'Regular'}`, margin + 4, y + 45);
 
     // Invoice detail box
     setFill(...PRIMARY_L); setDraw(...PRIMARY_L);

@@ -19,6 +19,7 @@ import InvoiceAgingTable from '@/app/components/InvoiceAgingTable';
 import DaftarHargaTable from '@/app/components/DaftarHargaTable';
 import RekapBarangKosong from '@/app/components/RekapBarangKosong';
 import BarangPromo from '@/app/components/BarangPromo';
+import LabelPromo from '@/app/components/LabelPromo';
 import UbahItemOrder from '@/app/components/UbahItemOrder';
 
 type MarketingInvoice = {
@@ -1059,6 +1060,7 @@ Terima kasih!
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5">
+                        <LabelPromo items={invoice.items} />
                         {invoice.pb && (
                           <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-purple-700 text-white tracking-widest">PB</span>
                         )}
@@ -1273,6 +1275,7 @@ Terima kasih!
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5 ml-2">
+                        <LabelPromo items={invoice.items} />
                         {invoice.pb && (
                           <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-purple-700 text-white tracking-widest">PB</span>
                         )}
@@ -2341,6 +2344,7 @@ Terima kasih!
                      detailInvoice.status === 'paid' ? '💰 Paid' :
                      isBelumRelease(detailInvoice) ? `Belum Release (${detailInvoice.status === 'draft' ? 'Draft' : 'Posted'})` : 'Unknown'}
                   </span>
+                  <div className="mt-2"><LabelPromo items={detailInvoice.items} /></div>
                 </div>
               </div>
               {detailInvoice.status === 'posted' && (

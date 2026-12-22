@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { computeDiscountRate } from '@/lib/cluster-discount';
+import { jenisOrderDariItems, LABEL_ORDER_PROMO } from '@/lib/promo';
 
 /** Barang katalog yang dibutuhkan untuk menghitung harga & diskon */
 type Barang = {
@@ -62,8 +63,11 @@ function bacaItems(items: unknown): ItemOrder[] {
 }
 
 export default function UbahItemOrder({ invoice, onClose, onSaved }: Props) {
-  const cluster = invoice.outlet?.cluster ?? null;
   const itemsAwal = useMemo(() => bacaItems(invoice.items), [invoice.items]);
+  // Order promo (TP/FL): hanya barang jenis itu, diskon skema promo (= skema Cluster 3)
+  const promo = useMemo(() => jenisOrderDariItems(itemsAwal), [itemsAwal]);
+  const clusterOutlet = invoice.outlet?.cluster ?? null;
+  const cluster = promo ? 'C3' : clusterOutlet;
 
   const [baris, setBaris] = useState<Baris[]>(() =>
     itemsAwal.map((it, i) => {
@@ -115,13 +119,15 @@ export default function UbahItemOrder({ invoice, onClose, onSaved }: Props) {
     const t = setTimeout(async () => {
       setMencari(true);
       let q = supabase.from('products').select(KOLOM_BARANG).gt('harga_jual_ragasi', 0).gt('stok', 0);
+      if (promo === 'TP') q = q.ilike('program', 'TP');
+      if (promo === 'FL') q = q.ilike('flash_sale', 'FL');
       for (const k of kata) q = q.ilike('nama_barang', `%${k.replace(/[%_,()]/g, '')}%`);
       const { data } = await q.order('nama_barang').limit(20);
       setHasilCari((data ?? []) as Barang[]);
       setMencari(false);
     }, 300);
     return () => clearTimeout(t);
-  }, [cari]);
+  }, [cari, promo]);
 
   /** Stok yang boleh dipakai order ini = stok gudang + jumlah yang sudah dipegang order ini */
   const stokMaks = (productId: string) =>
@@ -204,6 +210,7 @@ export default function UbahItemOrder({ invoice, onClose, onSaved }: Props) {
         discount: b.discount,
         is_custom: !b.productId,
         subtotal: net(b),
+        ...(promo && b.productId ? { promo } : {}),
       };
     });
     const { error } = await supabase.rpc('ubah_item_order', { p_invoice_id: invoice.id, p_items });
@@ -225,7 +232,8 @@ export default function UbahItemOrder({ invoice, onClose, onSaved }: Props) {
         <div className="px-4 sm:px-6 pt-4 pb-3 border-b border-gray-800">
           <h2 className="text-lg font-bold text-white">± Item Order</h2>
           <p className="text-sm text-gray-400">
-            {invoice.outlet?.name || '-'} · Cluster {cluster || '-'} · harga & diskon dihitung otomatis
+            {invoice.outlet?.name || '-'} · Cluster {clusterOutlet || '-'} · harga & diskon dihitung otomatis
+            {promo && <span className={`ml-2 px-1.5 py-0.5 rounded text-xs font-bold text-white ${promo === 'TP' ? 'bg-orange-600' : 'bg-red-600'}`}>{LABEL_ORDER_PROMO[promo]}</span>}
           </p>
         </div>
 
@@ -238,7 +246,7 @@ export default function UbahItemOrder({ invoice, onClose, onSaved }: Props) {
               type="search"
               value={cari}
               onChange={(e) => setCari(e.target.value)}
-              placeholder="Ketik nama barang (stok ready)..."
+              placeholder={promo ? `Ketik nama barang ${promo} (stok ready)...` : "Ketik nama barang (stok ready)..."}
               className="w-full min-h-11 bg-gray-800 border border-gray-700 rounded-lg px-3 text-white placeholder-gray-500 focus:outline-none focus:border-blue-500"
             />
             {cari.trim().length >= 2 && (

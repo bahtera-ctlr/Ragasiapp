@@ -38,7 +38,20 @@ type Product = {
   komposisi: string | null;
   satuan: string | null;
   nomor_barang: string | null;
+  /** Tanda FL (Flash Sale) dari Data Barang */
+  fl: string | null;
 };
+
+/** Jenis order: satu order hanya satu jenis (tidak boleh dicampur). */
+type JenisOrder = 'REGULER' | 'TP' | 'FL';
+const LABEL_JENIS: Record<JenisOrder, string> = { REGULER: 'Reguler', TP: 'Promo TP', FL: 'Flash Sale (FL)' };
+
+/** Barang termasuk jenis order ini? Reguler = semua barang. */
+function cocokJenis(p: Product, jenis: JenisOrder): boolean {
+  if (jenis === 'TP') return (p.pro || '').trim().toUpperCase() === 'TP';
+  if (jenis === 'FL') return (p.fl || '').trim().toUpperCase() === 'FL';
+  return true;
+}
 
 /** Satu baris teks pesanan yang dibaca menjadi barang ini — dipakai untuk mengingat koreksi */
 type Bacaan = { nama: string; line: string; qty: number; unitType: 'box' | 'strip' | 'satuan' };
@@ -122,6 +135,10 @@ export default function SalesPage() {
   const [qty, setQty] = useState(1);
   const qtyState = qty; // dipakai di handleAddItem (yang punya variabel lokal bernama qty)
   const [cart, setCart] = useState<CartItem[]>([]);
+  // Jenis order (Reguler / Promo TP / Flash Sale). Promo: hanya barang TP/FL, diskon skema promo.
+  const [jenisOrder, setJenisOrder] = useState<JenisOrder>('REGULER');
+  // Baris bulk yang ditolak karena bukan barang promo (mode TP/FL)
+  const [ditolakPromo, setDitolakPromo] = useState<{ line: string; nama: string }[]>([]);
   const [outletSearch, setOutletSearch] = useState("");
 const [productSearch, setProductSearch] = useState("");
 const [showOutletDropdown, setShowOutletDropdown] = useState(false);
@@ -150,6 +167,7 @@ const [resultModal, setResultModal] = useState<{
     invoiceCount?: number;
     shipping?: string;
     ongkir?: number;
+    jenis?: JenisOrder;
   };
   /** Outlet & barang kosong yang dicatat ke RBK beserta pengganti yang bisa ditawarkan */
   rbk?: { outletName: string; cluster: string | null; baris: PenawaranBaris[]; gagal: boolean };
@@ -224,7 +242,7 @@ const [nskuPickLine, setNskuPickLine] = useState<number | null>(null);
     while (!done) {
       const { data, error } = await supabase
         .from("products")
-        .select("id, nama_barang, harga_jual_ragasi, stok, golongan_barang, program, isi_box, komposisi, satuan, nomor_barang")
+        .select("id, nama_barang, harga_jual_ragasi, stok, golongan_barang, program, isi_box, komposisi, satuan, nomor_barang, flash_sale")
         .order("nama_barang", { ascending: true })
         .range(from, from + batchSize - 1);
 
@@ -247,6 +265,7 @@ const [nskuPickLine, setNskuPickLine] = useState<number | null>(null);
           komposisi: string | null;
           satuan: string | null;
           nomor_barang: string | null;
+          flash_sale: string | null;
         };
 
         const mappedData: Product[] = data.map((item: ProductRow) => ({
@@ -260,6 +279,7 @@ const [nskuPickLine, setNskuPickLine] = useState<number | null>(null);
           komposisi: item.komposisi,
           satuan: item.satuan,
           nomor_barang: item.nomor_barang,
+          fl: item.flash_sale,
         }));
         allProducts = allProducts.concat(mappedData);
         from += batchSize;
@@ -298,6 +318,9 @@ const [nskuPickLine, setNskuPickLine] = useState<number | null>(null);
   product: Product,
   qty: number
 ) {
+  // Order promo (TP/FL): skema promo untuk semua outlet = skema Cluster 3 (F1 25%, F2 22,5%, F3 20%, F4 15%).
+  // CG/ED & pembelian stripan tetap didahulukan (diatur di computeDiscountRate).
+  if (jenisOrder !== 'REGULER') cluster = 'C3';
   return computeDiscountRate(cluster, product.gol, product.pro, product.price * qty, {
     qty,
     isiBox: product.isi_box,
@@ -464,6 +487,7 @@ function handleBulkAdd() {
     cart.filter((c) => !c.isCustom && c.product?.id === productId).reduce((sum, c) => sum + c.qty, 0)
     + (usedInBatch.get(productId) ?? 0);
   const autocorrected: { input: string; matched: string }[] = [];
+  const ditolak: { line: string; nama: string }[] = [];
   let successCount = 0;
 
   // Kumpulkan semua item dalam urutan yang sama seperti teks bulk
@@ -483,6 +507,11 @@ function handleBulkAdd() {
     // Koreksi yang diingat → nama (takaran, satuan & varian diperhatikan) → kemiripan. Lihat lib/cocok-barang.ts
     const hasil = cocokkanBarang(productName, line, indeksBarang, aliasMap);
     const found = hasil.barang;
+    // Order promo: barang yang bukan TP/FL ditolak (tidak masuk keranjang maupun RBK)
+    if (found && !cocokJenis(found, jenisOrder)) {
+      ditolak.push({ line: line.trim(), nama: found.name });
+      return;
+    }
     if (found && hasil.cara !== 'nama') autocorrected.push({ input: productName, matched: found.name });
 
     if (found) {
@@ -609,7 +638,29 @@ function handleBulkAdd() {
     }
   }
 
+  setDitolakPromo(ditolak);
+  if (ditolak.length > 0) {
+    showNotification(`${ditolak.length} barang bukan ${LABEL_JENIS[jenisOrder]} ditolak — lihat daftar di bawah kolom pesanan`, "error");
+  }
+
   setBulkText("");
+}
+
+/** Ganti jenis order. Keranjang & daftar barang kosong dikosongkan karena jenis tidak boleh dicampur. */
+function gantiJenisOrder(jenis: JenisOrder) {
+  if (jenis === jenisOrder) return;
+  if ((cart.length > 0 || rbkItems.length > 0) && !window.confirm(
+    `Ganti jenis order ke ${LABEL_JENIS[jenis]}?\n\nSatu order tidak boleh mencampur Reguler, TP, dan FL, jadi keranjang (${cart.length} barang)` +
+    `${rbkItems.length > 0 ? ` dan daftar barang kosong (${rbkItems.length})` : ''} akan dikosongkan.`
+  )) return;
+  setJenisOrder(jenis);
+  setCart([]);
+  setRbkItems([]);
+  setRbkBatchId(newBatchId());
+  rbkSeq.current = 1;
+  setDitolakPromo([]);
+  setSelectedProduct(null);
+  setProductSearch("");
 }
 
 // ─── Rekap Barang Kosong (RBK) helpers ──────────────────────────────────────
@@ -1019,6 +1070,8 @@ function handleAddItem() {
     rbkSeq.current = 1;
     setRbkFixLine(null);
     setRbkFixSearch("");
+    setJenisOrder('REGULER');
+    setDitolakPromo([]);
   }
 
   /** Catat barang kosong ke RBK. Aman diulang: kunci batch + nomor baris. */
@@ -1124,6 +1177,8 @@ function handleAddItem() {
     discount: item.discount,
     is_custom: item.isCustom || false,
     subtotal: item.subtotal,
+    // Tanda order promo (TP / FL) — dibaca di detail invoice, PDF, ± Item
+    ...(jenisOrder !== 'REGULER' && !item.isCustom ? { promo: jenisOrder } : {}),
   }));
 
   let firstOrderId: string | null = null;
@@ -1179,6 +1234,7 @@ function handleAddItem() {
     invoiceCount: chunks.length,
     shipping: shippingRequest,
     ongkir,
+    jenis: jenisOrder,
   };
 
   const messages: string[] = [];
@@ -1256,9 +1312,15 @@ const kunciKomposisi = (k: string | null | undefined) =>
   (k || '').trim().replace(/\s*\(\s*gen\s*\)\s*$/i, '').replace(/\s+/g, ' ').toLowerCase();
 
 // Barang aktif (punya HJR) yang stoknya ready, dikelompokkan per komposisi — untuk saran pengganti di RBK
+// Barang yang boleh dipilih untuk jenis order ini (Reguler = semua, Promo = hanya TP / FL)
+const produkAktif = useMemo(
+  () => (jenisOrder === 'REGULER' ? products : products.filter((p) => cocokJenis(p, jenisOrder))),
+  [products, jenisOrder]
+);
+
 const readyByKomposisi = useMemo(() => {
   const m = new Map<string, Product[]>();
-  for (const p of products) {
+  for (const p of produkAktif) {
     if ((p.stock ?? 0) <= 0 || (p.price ?? 0) <= 0) continue;
     const key = kunciKomposisi(p.komposisi);
     if (!key) continue;
@@ -1268,7 +1330,7 @@ const readyByKomposisi = useMemo(() => {
   }
   for (const list of m.values()) list.sort((a, b) => (b.stock ?? 0) - (a.stock ?? 0));
   return m;
-}, [products]);
+}, [produkAktif]);
 
 /** Kekuatan dosis dari nama barang, mis. "300MG", "5%", "125MG/5ML" → dirapikan untuk dibandingkan */
 const kekuatanDosis = (nama: string) =>
@@ -1356,7 +1418,15 @@ const indeksBarang = useMemo(
   [products]
 );
 
-const filteredProducts = useMemo(() => cariBarang(productSearch, indeksBarang, 60), [productSearch, indeksBarang]);
+// Pencarian barang (cari satu barang, ganti barang, koreksi RBK) hanya dari barang jenis order ini
+const indeksAktif = useMemo(
+  () => (jenisOrder === 'REGULER' ? indeksBarang : buatIndeks(produkAktif, (p) => ({
+    nama: p.name, nb: p.nomor_barang, satuan: p.satuan, stok: p.stock ?? 0, harga: p.price ?? 0,
+  }))),
+  [jenisOrder, indeksBarang, produkAktif]
+);
+
+const filteredProducts = useMemo(() => cariBarang(productSearch, indeksAktif, 60), [productSearch, indeksAktif]);
 
   return (
     <div className="min-h-screen bg-gray-100 text-gray-800 sm:p-6" style={{ colorScheme: 'light' }}>
@@ -1513,6 +1583,34 @@ const filteredProducts = useMemo(() => cariBarang(productSearch, indeksBarang, 6
           </div>
         </section>
 
+        {/* JENIS ORDER */}
+        <section className="bg-white border border-gray-200 rounded-xl p-3 sm:p-5" aria-labelledby="so-jenis">
+          <div id="so-jenis" className="mb-2 text-sm font-semibold">Jenis order</div>
+          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-labelledby="so-jenis">
+            {(['REGULER', 'TP', 'FL'] as JenisOrder[]).map((j) => {
+              const aktif = jenisOrder === j;
+              const warna = j === 'REGULER' ? 'bg-blue-600 border-blue-600' : j === 'TP' ? 'bg-orange-600 border-orange-600' : 'bg-red-600 border-red-600';
+              return (
+                <button
+                  key={j}
+                  type="button"
+                  role="radio"
+                  aria-checked={aktif}
+                  onClick={() => gantiJenisOrder(j)}
+                  className={`min-h-11 px-2 rounded-lg border text-sm font-semibold ${aktif ? `${warna} text-white` : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'}`}
+                >
+                  {LABEL_JENIS[j]}
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-xs text-gray-600">
+            {jenisOrder === 'REGULER'
+              ? 'Semua barang, harga sesuai cluster outlet.'
+              : `Hanya barang berkode ${jenisOrder} (${produkAktif.length} barang). Diskon promo: F1 25% · F2 22,5% · F3 20% · F4 15% (CG/ED & stripan tetap). Tidak bisa dicampur dengan jenis lain.`}
+          </p>
+        </section>
+
         {/* TAMBAH BARANG */}
         <section className="bg-white border border-gray-200 rounded-xl p-3 sm:p-5 space-y-4">
           <div>
@@ -1533,6 +1631,28 @@ const filteredProducts = useMemo(() => cariBarang(productSearch, indeksBarang, 6
             >
               {productsStatus === 'loading' ? 'Memuat data barang...' : 'Proses Bulk'}
             </button>
+            {ditolakPromo.length > 0 && (
+              <div className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm" role="alert">
+                <div className="flex justify-between items-start gap-2">
+                  <div className="font-semibold text-red-800">
+                    {ditolakPromo.length} barang ditolak — bukan barang {LABEL_JENIS[jenisOrder]}:
+                  </div>
+                  <button type="button" onClick={() => setDitolakPromo([])} aria-label="Tutup daftar barang ditolak"
+                    className="shrink-0 min-h-9 px-2 rounded text-red-700 hover:bg-red-100">✕</button>
+                </div>
+                <ul className="mt-1 space-y-0.5 text-red-900">
+                  {ditolakPromo.map((d, i) => (
+                    <li key={i} className="break-words">• {d.line} <span className="text-red-700">→ {d.nama}</span></li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs text-red-700">Barang ini tidak masuk keranjang maupun RBK. Buat order Reguler terpisah untuk barang tersebut.</p>
+                <button type="button"
+                  onClick={() => navigator.clipboard.writeText(ditolakPromo.map((d) => d.line).join('\n')).then(() => showNotification('Daftar barang ditolak disalin', 'success'))}
+                  className="mt-2 min-h-10 px-3 rounded-lg border border-red-400 bg-white text-sm font-semibold text-red-800 hover:bg-red-100">
+                  📋 Copy baris yang ditolak
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="border-t border-gray-200 pt-4">
@@ -1588,7 +1708,14 @@ const filteredProducts = useMemo(() => cariBarang(productSearch, indeksBarang, 6
         {cart.length > 0 && (
           <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
             <div className="flex items-baseline justify-between gap-2 px-3 sm:px-5 py-3 border-b border-gray-200">
-              <h2 className="font-bold">Keranjang</h2>
+              <h2 className="font-bold">
+                Keranjang
+                {jenisOrder !== 'REGULER' && (
+                  <span className={`ml-2 align-middle px-2 py-0.5 rounded text-xs font-bold text-white ${jenisOrder === 'TP' ? 'bg-orange-600' : 'bg-red-600'}`}>
+                    {LABEL_JENIS[jenisOrder].toUpperCase()}
+                  </span>
+                )}
+              </h2>
               <span className={`text-sm ${cart.length > MAX_FAKTUR_ITEMS ? 'text-blue-700 font-semibold' : 'text-gray-600'}`}>
                 {cart.length} barang
                 {cart.length > MAX_FAKTUR_ITEMS && ` · jadi ${Math.ceil(cart.length / MAX_FAKTUR_ITEMS)} invoice`}
@@ -1686,7 +1813,7 @@ const filteredProducts = useMemo(() => cariBarang(productSearch, indeksBarang, 6
                     />
                     {editProductSearch.trim().length >= 2 && (
                       <DaftarBarang
-                        barang={cariBarang(editProductSearch, indeksBarang)}
+                        barang={cariBarang(editProductSearch, indeksAktif)}
                         onPilih={(p) => pilihProdukEdit(item, p)}
                         labelKosong="Habis · akan dicatat ke RBK"
                       />
@@ -1771,7 +1898,7 @@ const filteredProducts = useMemo(() => cariBarang(productSearch, indeksBarang, 6
         const hasStockNow = !!item.product && (item.product.stock ?? 0) > 0;
         const fixing = rbkFixLine === item.lineNo;
         const fixOptions = fixing && rbkFixSearch.trim().length >= 2
-          ? cariBarang(rbkFixSearch, indeksBarang)
+          ? cariBarang(rbkFixSearch, indeksAktif)
           : [];
         return (
           <div key={item.lineNo} className="bg-white border border-orange-200 rounded-lg p-3">
@@ -2049,7 +2176,11 @@ const filteredProducts = useMemo(() => cariBarang(productSearch, indeksBarang, 6
                         <div className="text-gray-600">Invoice</div>
                         <div className="font-bold">{od.invoiceCount ?? 1} invoice</div>
                       </div>
-                      <div className="col-span-2 rounded-xl border border-gray-200 px-3 py-2">
+                      <div className="rounded-xl border border-gray-200 px-3 py-2">
+                        <div className="text-gray-600">Jenis order</div>
+                        <div className={`font-bold ${od.jenis === 'TP' ? 'text-orange-700' : od.jenis === 'FL' ? 'text-red-700' : ''}`}>{LABEL_JENIS[od.jenis ?? 'REGULER']}</div>
+                      </div>
+                      <div className="rounded-xl border border-gray-200 px-3 py-2">
                         <div className="text-gray-600">Pengiriman</div>
                         <div className="font-bold">
                           {od.shipping || '-'}{(od.ongkir ?? 0) > 0 ? ` · ongkir ${rupiah(od.ongkir!)}` : ''}
