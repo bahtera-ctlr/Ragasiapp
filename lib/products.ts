@@ -13,6 +13,8 @@ export interface StagingProduct {
   stok?: number;
   isi_box?: number;
   barang_fokus?: string;
+  /** Tanda FL (Flash Sale), dari kolom "FL" di CSV */
+  flash_sale?: string;
   nomor_terapi?: string;
   satuan_besar?: string;
 }
@@ -106,6 +108,9 @@ export async function uploadStagingProducts(products: StagingProduct[]) {
           rowsToUpsert = products.map(({ isi_box: _omit, ...rest }) => rest);
           i = -BATCH_SIZE;
           continue;
+        }
+        if (/flash_sale/.test(errMsg)) {
+          return { error: 'Kolom FL belum ada di database. Jalankan dulu file database/barang-promo.sql di Supabase SQL Editor, lalu upload ulang.' };
         }
         if (/barang_fokus|nomor_terapi|satuan_besar/.test(errMsg)) {
           return { error: 'Kolom BF / NOT / Sat B belum ada di database. Jalankan dulu file database/add-product-bf-not-satb.sql di Supabase SQL Editor, lalu upload ulang.' };
@@ -244,6 +249,8 @@ export function parseCsvData(csvContent: string): { data: StagingProduct[]; erro
     const golIdx = col('gol', 'golongan', 'golongan barang', 'golongan_barang');
     const tpIdx = col('tp', 'target product', 'pro', 'program');
     const bfIdx = col('bf', 'barang fokus', 'barang_fokus');
+    // Kolom FL tidak wajib: bila tidak ada di file, tanda FL lama dibiarkan
+    const flIdx = col('fl', 'flash sale', 'flash_sale');
     const poinIdx = col('point', 'poin', 'bobot poin', 'bobot_poin');
     const namaIdx = col('nama barang', 'nama_barang', 'nama');
     const notIdx = col('not', 'nomor terapi', 'number of terapi', 'nomor_terapi');
@@ -279,6 +286,7 @@ export function parseCsvData(csvContent: string): { data: StagingProduct[]; erro
         golongan_barang: get(cells, golIdx),
         program: get(cells, tpIdx),
         barang_fokus: get(cells, bfIdx),
+        ...(flIdx !== -1 ? { flash_sale: get(cells, flIdx) ?? '0' } : {}),
         bobot_poin: poinIdx !== -1 ? parseNumber(get(cells, poinIdx)) : undefined,
         nama_barang: namaBarang,
         nomor_terapi: get(cells, notIdx),

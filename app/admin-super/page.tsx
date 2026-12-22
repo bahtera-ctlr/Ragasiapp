@@ -26,6 +26,7 @@ import RbkHapusManager from '@/app/components/RbkHapusManager';
 import DataOutletManager from '@/app/components/DataOutletManager';
 import DataBarangManager from '@/app/components/DataBarangManager';
 import RekapBarangKosong from '@/app/components/RekapBarangKosong';
+import BarangPromo from '@/app/components/BarangPromo';
 
 type SalesReportRow = {
   no_outlet: string;
@@ -195,6 +196,7 @@ const SUPER_MENU = [
   { key: 'data-outlet',          label: 'Data Outlet',   icon: '🏪', color: 'green'  },
   { key: 'data-barang',          label: 'Data Barang',   icon: '📦', color: 'green'  },
   { key: 'barang-kosong',        label: 'Barang Kosong', icon: '📋', color: 'green'  },
+  { key: 'barang-promo',         label: 'Barang Promo',  icon: '🏷️', color: 'green'  },
   { key: 'report-sales',         label: 'Report Sales',  icon: '📈', color: 'green'  },
   { key: 'akses-halaman',        label: 'Akses Halaman', icon: '🔗', color: 'purple' },
   { key: 'kelola-data',          label: 'Kelola Data',   icon: '🗑️', color: 'red'    },
@@ -220,7 +222,7 @@ export default function AdminSuperDashboard() {
   }, []);
 
   // Tab state
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'pengajuan-diskon' | 'historis-pengambilan' | 'report-sales' | 'akses-halaman' | 'kelola-data' | 'daftar-harga' | 'data-outlet' | 'data-barang' | 'barang-kosong'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'pengajuan-diskon' | 'historis-pengambilan' | 'report-sales' | 'akses-halaman' | 'kelola-data' | 'daftar-harga' | 'data-outlet' | 'data-barang' | 'barang-kosong' | 'barang-promo'>('dashboard');
   // Menu samping: laci di HP (tertutup awalnya), kolom di layar lebar (terbuka awalnya)
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuDesktop, setMenuDesktop] = useState(true);
@@ -2362,6 +2364,15 @@ export default function AdminSuperDashboard() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <div className="bg-gray-50 rounded-xl p-3 sm:p-4">
             <RekapBarangKosong />
+          </div>
+        </div>
+      )}
+
+      {/* BARANG PROMO TAB */}
+      {activeTab === 'barang-promo' && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div className="bg-gray-50 rounded-xl p-3 sm:p-4">
+            <BarangPromo />
           </div>
         </div>
       )}

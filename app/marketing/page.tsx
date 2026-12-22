@@ -18,6 +18,7 @@ import { getSalesReport } from '@/lib/sales-report';
 import InvoiceAgingTable from '@/app/components/InvoiceAgingTable';
 import DaftarHargaTable from '@/app/components/DaftarHargaTable';
 import RekapBarangKosong from '@/app/components/RekapBarangKosong';
+import BarangPromo from '@/app/components/BarangPromo';
 import UbahItemOrder from '@/app/components/UbahItemOrder';
 
 type MarketingInvoice = {
@@ -168,6 +169,7 @@ const MENU_TAB = [
   { key: 'sales', label: 'Sales Pending', icon: '🕒' },
   { key: 'invoices', label: 'Invoices', icon: '🧾' },
   { key: 'barang-kosong', label: 'Barang Kosong', icon: '📋' },
+  { key: 'barang-promo', label: 'Barang Promo', icon: '🏷️' },
   { key: 'pengajuan-diskon', label: 'Pengajuan Diskon', icon: '💰' },
   { key: 'pengajuan-limit', label: 'Limit', icon: '📊' },
   { key: 'data-outlet', label: 'Outlet', icon: '🏪' },
@@ -182,7 +184,7 @@ export default function MarketingDashboard() {
   const { user, userProfile, loading } = useAuth();
   const { hasAccess } = useRoleCheck(['marketing', 'super_admin']);
 
-  const [tab, setTab] = useState<'sales' | 'invoices' | 'pengajuan-diskon' | 'pengajuan-limit' | 'data-outlet' | 'historis-pengambilan' | 'report-sales' | 'cek-faktur' | 'daftar-harga' | 'barang-kosong'>('sales');
+  const [tab, setTab] = useState<'sales' | 'invoices' | 'pengajuan-diskon' | 'pengajuan-limit' | 'data-outlet' | 'historis-pengambilan' | 'report-sales' | 'cek-faktur' | 'daftar-harga' | 'barang-kosong' | 'barang-promo'>('sales');
   // Menu samping: laci di HP (tertutup awalnya), kolom di layar lebar (terbuka awalnya)
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuDesktop, setMenuDesktop] = useState(true);
@@ -1871,6 +1873,13 @@ Terima kasih!
         {tab === 'daftar-harga' && (
           <div>
             <DaftarHargaTable />
+          </div>
+        )}
+
+        {/* Barang Promo Tab */}
+        {tab === 'barang-promo' && (
+          <div className="bg-gray-50 rounded-xl p-3 sm:p-4">
+            <BarangPromo />
           </div>
         )}
 

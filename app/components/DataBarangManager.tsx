@@ -108,10 +108,10 @@ export default function DataBarangManager() {
         <div className="text-center">
           <p className="text-lg font-semibold mb-4 text-white">Upload Data Barang</p>
           <p className="text-sm text-gray-400 mb-6">
-            Format CSV (pemisah titik koma / ;): NB; GOL; TP; BF; Point; Nama Barang; NOT; Komposisi; Principal; Sat K; HJR; STOCK; Sat B; ISI<br />
+            Format CSV (pemisah titik koma / ;): NB; GOL; TP; BF; FL; Point; Nama Barang; NOT; Komposisi; Principal; Sat K; HJR; STOCK; Sat B; ISI<br />
             <span className="text-xs text-gray-500 mt-2 block">
               NB = Nomor Barang (wajib unik — jika ada NB yang sama muncul lebih dari satu baris, hanya baris terakhir yang dipakai)<br />
-              GOL = Golongan Barang · TP = Target Product · BF = Barang Fokus<br />
+              GOL = Golongan Barang · TP = Target Product · BF = Barang Fokus · FL = Flash Sale (isi FL, kolom boleh tidak ada)<br />
               Point = Bobot Poin (khusus cluster 1) · NOT = Number of Terapi<br />
               Sat K = Satuan kecil, satuan harga HJR (STR / AMP / VIAL / BTL)<br />
               HJR = Harga Jual Ragasi · STOCK = Stok tersedia<br />
@@ -215,6 +215,7 @@ export default function DataBarangManager() {
                     <th className="px-4 py-3 text-left text-gray-300">GOL</th>
                     <th className="px-4 py-3 text-left text-gray-300">TP</th>
                     <th className="px-4 py-3 text-left text-gray-300">BF</th>
+                    <th className="px-4 py-3 text-left text-gray-300">FL</th>
                     <th className="px-4 py-3 text-left text-gray-300">Point</th>
                     <th className="px-4 py-3 text-left text-gray-300">Nama Barang</th>
                     <th className="px-4 py-3 text-left text-gray-300">NOT</th>
@@ -234,6 +235,7 @@ export default function DataBarangManager() {
                       <td className="px-4 py-3 text-gray-400 text-xs">{String(product.golongan_barang || '-')}</td>
                       <td className="px-4 py-3 text-gray-400 text-xs">{String(product.program || '-')}</td>
                       <td className="px-4 py-3 text-gray-400 text-xs">{String(product.barang_fokus || '-')}</td>
+                      <td className="px-4 py-3 text-gray-400 text-xs">{String(product.flash_sale || '-')}</td>
                       <td className="px-4 py-3 text-gray-400 text-xs">{product.bobot_poin ? Number(product.bobot_poin).toLocaleString('id-ID') : '-'}</td>
                       <td className="px-4 py-3 text-white">{String(product.nama_barang || '')}</td>
                       <td className="px-4 py-3 text-gray-400 text-xs">{String(product.nomor_terapi || '-')}</td>

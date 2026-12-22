@@ -334,7 +334,7 @@ export function exportProductsToCSV(products: ExportRow[]) {
     return;
   }
 
-  const keys = ['NB', 'GOL', 'TP', 'BF', 'Point', 'Nama Barang', 'NOT', 'Komposisi', 'Principal', 'Sat K', 'HJR', 'STOCK', 'Sat B', 'ISI'];
+  const keys = ['NB', 'GOL', 'TP', 'BF', 'FL', 'Point', 'Nama Barang', 'NOT', 'Komposisi', 'Principal', 'Sat K', 'HJR', 'STOCK', 'Sat B', 'ISI'];
   const text = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 
   const csvData = products.map((product) => ({
@@ -342,6 +342,7 @@ export function exportProductsToCSV(products: ExportRow[]) {
     'GOL': text(product.golongan_barang),
     'TP': text(product.program),
     'BF': text(product.barang_fokus),
+    'FL': text(product.flash_sale),
     'Point': product.bobot_poin ? text(product.bobot_poin) : '-',
     'Nama Barang': text(product.nama_barang),
     'NOT': text(product.nomor_terapi),
