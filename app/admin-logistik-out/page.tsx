@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import MenuSamping from '@/app/components/MenuSamping';
 import { logOut } from '@/lib/auth';
 import { getReadyToShipInvoices, getPlannedShipments, getCompletedShipments, planShipment, updateShipmentDelivery } from '@/lib/orders';
 import { uploadDeliveryImage, getDeliveryImages, type DeliveryImage } from '@/lib/delivery-images';
@@ -398,69 +399,18 @@ export default function PetugasExpedisiDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-black text-white">
-      {/* Header */}
-      <header className="bg-gray-900 border-b border-gray-800">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
-          <div>
-            <h1 className="text-2xl font-bold">Petugas Ekspedisi</h1>
-            <p className="text-gray-400 text-sm">Kelola pengiriman & tracking shipment</p>
-          </div>
-          <div className="flex items-center gap-3">
-            {userProfile?.role === 'super_admin' && (
-              <button
-                onClick={() => router.push('/admin-super')}
-                className="bg-yellow-600 hover:bg-yellow-700 text-white font-medium py-2 px-4 rounded-lg"
-              >
-                ← Super Admin
-              </button>
-            )}
-            <button
-              onClick={handleLogout}
-              className="bg-red-600 hover:bg-red-700 text-white font-medium py-2 px-4 rounded-lg"
-            >
-              Logout
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-6 py-8">
-        {/* Tabs */}
-        <div className="flex gap-4 mb-8">
-          <button
-            onClick={() => setTab('ready')}
-            className={`py-2 px-6 rounded-lg font-medium transition-colors ${
-              tab === 'ready'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            Barang Siap Kirim ({readyToShip.length})
-          </button>
-          <button
-            onClick={() => setTab('planned')}
-            className={`py-2 px-6 rounded-lg font-medium transition-colors ${
-              tab === 'planned'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            List Kiriman ({plannedShipments.length})
-          </button>
-          <button
-            onClick={() => setTab('completed')}
-            className={`py-2 px-6 rounded-lg font-medium transition-colors ${
-              tab === 'completed'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            Selesai Kirim ({completedShipments.length})
-          </button>
-        </div>
-
+    <MenuSamping
+      namaDashboard="Petugas Ekspedisi"
+      menu={[
+        { key: 'ready' as const, label: 'Barang Siap Kirim', icon: '📦', jumlah: readyToShip.length },
+        { key: 'planned' as const, label: 'List Kiriman', icon: '🚚', jumlah: plannedShipments.length },
+        { key: 'completed' as const, label: 'Selesai Kirim', icon: '✅', jumlah: completedShipments.length },
+      ]}
+      aktif={tab}
+      onPilih={setTab}
+      onLogout={handleLogout}
+      isSuperAdmin={userProfile?.role === 'super_admin'}
+    >
         {/* Barang Siap Kirim Tab */}
         {tab === 'ready' && (
           <div>
@@ -817,7 +767,6 @@ export default function PetugasExpedisiDashboard() {
             )}
           </div>
         )}
-      </main>
 
       {/* Plan Shipment Modal */}
       {showPlanModal && selectedInvoice && !(!showPlanModal) && (
@@ -1100,7 +1049,7 @@ export default function PetugasExpedisiDashboard() {
           </div>
         </div>
       )}
-    </div>
+    </MenuSamping>
   );
 }
 

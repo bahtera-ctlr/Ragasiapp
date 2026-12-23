@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import MenuSamping from '@/app/components/MenuSamping';
+import { logOut } from '@/lib/auth';
 import { useAuth, useAutoRefresh } from '@/lib/hooks';
 import { getReleasedInvoices, updateInvoicePackingStatus } from '@/lib/orders';
 import { getEmployees, Employee } from '@/lib/employees';
-import { PageHeader } from '@/app/components/UIComponents';
 import ShippingBadge from '@/app/components/ShippingBadge';
 import { generateInvoicePDF } from '@/lib/invoice-pdf';
 
@@ -335,6 +336,11 @@ export default function AdminLogisticInPage() {
     });
   };
 
+  const handleLogout = async () => {
+    await logOut();
+    router.push('/');
+  };
+
   // Show loading state while user is being fetched
   if (!user) {
     return (
@@ -348,43 +354,17 @@ export default function AdminLogisticInPage() {
   }
 
   return (
-    <div className="min-h-screen bg-black text-white p-6 relative">
-      <div className="max-w-7xl mx-auto">
-        <PageHeader title="Admin Logistic-In" subtitle="Packing & Verification" />
-
-        <div className="flex gap-2 mb-6">
-          <button
-            onClick={() => router.push(userProfile?.role === 'super_admin' ? '/admin-super' : '/dashboard')}
-            className={`px-4 py-2 rounded ${userProfile?.role === 'super_admin' ? 'bg-yellow-700 hover:bg-yellow-600' : 'bg-gray-700 hover:bg-gray-600'}`}
-          >
-            {userProfile?.role === 'super_admin' ? '← Super Admin' : '← Kembali ke Dashboard'}
-          </button>
-        </div>
-
-        {/* Tab Buttons */}
-        <div className="flex gap-4 mb-6 border-b border-gray-800">
-          <button
-            onClick={() => setCurrentTab('packing-order')}
-            className={`py-3 px-6 font-medium transition-colors ${
-              currentTab === 'packing-order'
-                ? 'border-b-2 border-blue-500 text-blue-400'
-                : 'text-gray-400 hover:text-gray-300'
-            }`}
-          >
-            📦 Packing Order ({packingOrderInvoices.length})
-          </button>
-          <button
-            onClick={() => setCurrentTab('shipping-plan')}
-            className={`py-3 px-6 font-medium transition-colors ${
-              currentTab === 'shipping-plan'
-                ? 'border-b-2 border-blue-500 text-blue-400'
-                : 'text-gray-400 hover:text-gray-300'
-            }`}
-          >
-            📋 Rencana Pengiriman ({shippingPlanInvoices.length})
-          </button>
-        </div>
-
+    <MenuSamping
+      namaDashboard="Admin Logistic-In · Packing & Verification"
+      menu={[
+        { key: 'packing-order' as const, label: 'Packing Order', icon: '📦', jumlah: packingOrderInvoices.length },
+        { key: 'shipping-plan' as const, label: 'Rencana Pengiriman', icon: '📋', jumlah: shippingPlanInvoices.length },
+      ]}
+      aktif={currentTab}
+      onPilih={setCurrentTab}
+      onLogout={handleLogout}
+      isSuperAdmin={userProfile?.role === 'super_admin'}
+    >
         {/* Packing Order Tab */}
         {currentTab === 'packing-order' && (
           <div>
@@ -786,8 +766,6 @@ export default function AdminLogisticInPage() {
           </div>
         )}
 
-      </div>
-
       {/* Packing Modal */}
       {showModal && selectedInvoice && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -1000,6 +978,6 @@ export default function AdminLogisticInPage() {
           </div>
         </div>
       )}
-    </div>
+    </MenuSamping>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import MenuSamping from '@/app/components/MenuSamping';
 import { logOut } from '@/lib/auth';
 import LabelPromo from '@/app/components/LabelPromo';
 import { getInvoices, releaseInvoice, rejectInvoice } from '@/lib/orders';
@@ -457,118 +458,39 @@ Generated: ${new Date().toLocaleString('id-ID')}
     );
   });
 
+  type TabKeuangan = typeof tab;
+  const MENU_KEUANGAN: { key: TabKeuangan; label: string; icon: string }[] = [
+    { key: 'invoices', label: 'Invoice Management', icon: '🧾' },
+    { key: 'laporan-penjualan', label: 'Laporan Penjualan', icon: '📊' },
+    { key: 'cek-faktur', label: 'Cek Faktur', icon: '📋' },
+    { key: 'data-outlet', label: 'Data Outlet', icon: '🏪' },
+    { key: 'daftar-karyawan', label: 'Daftar Karyawan', icon: '👥' },
+  ];
+  const pilihTab = (key: TabKeuangan) => {
+    setTab(key);
+    setInvoiceSearchQuery('');
+    if (key === 'invoices' || key === 'laporan-penjualan' || key === 'daftar-karyawan') fetchData();
+  };
+
   const handleLogout = async () => {
     await logOut();
     router.push('/');
   };
 
   return (
-    <div className="min-h-screen bg-black text-white">
-      {/* Header */}
-      <header className="bg-gray-900 border-b border-gray-800">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
-          <div>
-            <h1 className="text-2xl font-bold">Admin Keuangan</h1>
-            <p className="text-gray-400 text-sm">Manajemen Invoice & Piutang</p>
-          </div>
-          <div className="flex items-center gap-3">
-            {userProfile?.role === 'super_admin' && (
-              <button
-                onClick={() => router.push('/admin-super')}
-                className="bg-yellow-600 hover:bg-yellow-700 text-white font-medium py-2 px-4 rounded-lg"
-              >
-                ← Super Admin
-              </button>
-            )}
-            <button
-              onClick={handleLogout}
-              className="bg-red-600 hover:bg-red-700 text-white font-medium py-2 px-4 rounded-lg"
-            >
-              Logout
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-6 py-8">
+    <MenuSamping
+      namaDashboard="Admin Keuangan"
+      menu={MENU_KEUANGAN}
+      aktif={tab}
+      onPilih={pilihTab}
+      onLogout={handleLogout}
+      isSuperAdmin={userProfile?.role === 'super_admin'}
+    >
         {releaseSuccess && (
           <div className="mb-4 p-4 bg-green-900/30 border border-green-600 rounded-lg text-green-200">
             ✓ {releaseSuccess}
           </div>
         )}
-
-        {/* Tabs */}
-        <div className="flex flex-wrap gap-2 sm:gap-4 mb-8">
-          <button
-            onClick={() => {
-              setTab('daftar-karyawan');
-              setInvoiceSearchQuery('');
-              fetchData();
-            }}
-            className={`py-2 px-4 rounded-lg font-medium transition-colors ${
-              tab === 'daftar-karyawan'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            👥 Daftar Karyawan
-          </button>
-          <button
-            onClick={() => {
-              setTab('invoices');
-              setInvoiceSearchQuery('');
-              fetchData();
-            }}
-            className={`py-2 px-4 rounded-lg font-medium transition-colors ${
-              tab === 'invoices'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            Invoice Management
-          </button>
-          <button
-            onClick={() => {
-              setTab('laporan-penjualan');
-              setInvoiceSearchQuery('');
-              fetchData();
-            }}
-            className={`py-2 px-4 rounded-lg font-medium transition-colors ${
-              tab === 'laporan-penjualan'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            📊 Laporan Penjualan
-          </button>
-          <button
-            onClick={() => {
-              setTab('cek-faktur');
-              setInvoiceSearchQuery('');
-            }}
-            className={`py-2 px-4 rounded-lg font-medium transition-colors ${
-              tab === 'cek-faktur'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            📋 Cek Faktur
-          </button>
-          <button
-            onClick={() => {
-              setTab('data-outlet');
-              setInvoiceSearchQuery('');
-            }}
-            className={`py-2 px-4 rounded-lg font-medium transition-colors ${
-              tab === 'data-outlet'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            🏪 Data Outlet
-          </button>
-        </div>
 
         {/* Data Outlet Tab (sama dengan Super Admin) */}
         {tab === 'data-outlet' && <DataOutletManager />}
@@ -1206,7 +1128,6 @@ Generated: ${new Date().toLocaleString('id-ID')}
             </div>
           </div>
         )}
-      </main>
 
       {/* Decision Modal */}
       {showDecisionModal && modalInvoice && (
@@ -1490,7 +1411,7 @@ Generated: ${new Date().toLocaleString('id-ID')}
           </div>
         </div>
       )}
-    </div>
+    </MenuSamping>
   );
 }
 

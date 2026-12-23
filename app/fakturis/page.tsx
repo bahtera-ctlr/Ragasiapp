@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import MenuSamping from '@/app/components/MenuSamping';
 import { logOut } from '@/lib/auth';
 import { getInvoices, updateInvoiceFakturStatus } from '@/lib/orders';
 import { generateInvoicePDF } from '@/lib/invoice-pdf';
@@ -365,58 +366,17 @@ export default function FakturisDashboard() {
   if (loading || !hasAccess) return <LoadingSpinner />;
 
   return (
-    <div className="min-h-screen bg-black text-white">
-      {/* Header */}
-      <header className="bg-gray-900 border-b border-gray-800">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
-          <div>
-            <h1 className="text-2xl font-bold">Fakturis Dashboard</h1>
-            <p className="text-gray-400 text-sm">Invoice Management</p>
-          </div>
-          <div className="flex items-center gap-3">
-            {userProfile?.role === 'super_admin' && (
-              <button
-                onClick={() => router.push('/admin-super')}
-                className="bg-yellow-600 hover:bg-yellow-700 text-white font-medium py-2 px-4 rounded-lg"
-              >
-                ← Super Admin
-              </button>
-            )}
-            <button
-              onClick={handleLogout}
-              className="bg-red-600 hover:bg-red-700 text-white font-medium py-2 px-4 rounded-lg"
-            >
-              Logout
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-6 py-8">
-        {/* Tab Navigation */}
-        <div className="flex gap-2 mb-6 border-b border-gray-800">
-          <button
-            onClick={() => setFakturTab('belum')}
-            className={`px-4 py-3 font-semibold text-sm transition-colors ${
-              fakturTab === 'belum'
-                ? 'text-blue-400 border-b-2 border-blue-400'
-                : 'text-gray-400 hover:text-gray-300'
-            }`}
-          >
-            Belum Difakturkan ({belumDifakturkan.length})
-          </button>
-          <button
-            onClick={() => setFakturTab('sudah')}
-            className={`px-4 py-3 font-semibold text-sm transition-colors ${
-              fakturTab === 'sudah'
-                ? 'text-purple-400 border-b-2 border-purple-400'
-                : 'text-gray-400 hover:text-gray-300'
-            }`}
-          >
-            Sudah Difakturkan ({sudahDifakturkan.length})
-          </button>
-        </div>
+    <MenuSamping
+      namaDashboard="Fakturis Dashboard"
+      menu={[
+        { key: 'belum' as const, label: 'Belum Difakturkan', icon: '⏳', jumlah: belumDifakturkan.length },
+        { key: 'sudah' as const, label: 'Sudah Difakturkan', icon: '✓', jumlah: sudahDifakturkan.length },
+      ]}
+      aktif={fakturTab}
+      onPilih={setFakturTab}
+      onLogout={handleLogout}
+      isSuperAdmin={userProfile?.role === 'super_admin'}
+    >
 
         <PageHeader
           title={fakturTab === 'belum' ? 'Belum Difakturkan' : 'Sudah Difakturkan'}
@@ -547,7 +507,6 @@ export default function FakturisDashboard() {
             ))}
           </div>
         )}
-      </main>
 
       {/* Faktur Modal */}
       {showFakturModal && selectedInvoice && (
@@ -849,6 +808,6 @@ export default function FakturisDashboard() {
           </div>
         </div>
       )}
-    </div>
+    </MenuSamping>
   );
 }
