@@ -13,6 +13,7 @@ import { LoadingSpinner, PageHeader } from '@/app/components/UIComponents';
 import ShippingBadge from '@/app/components/ShippingBadge';
 import InvoiceAgingTable from '@/app/components/InvoiceAgingTable';
 import DataOutletManager from '@/app/components/DataOutletManager';
+import NotifOrderBaru from '@/app/components/NotifOrderBaru';
 
 type KeuanganInvoice = {
   id?: string;
@@ -486,6 +487,11 @@ Generated: ${new Date().toLocaleString('id-ID')}
       onLogout={handleLogout}
       isSuperAdmin={userProfile?.role === 'super_admin'}
     >
+        {/* Notifikasi suara + pop-up order baru (khusus Keuangan) */}
+        {userProfile?.role === 'admin_keuangan' && (
+          <NotifOrderBaru onBuka={() => { setInvoiceFilter('pending'); pilihTab('invoices'); }} />
+        )}
+
         {releaseSuccess && (
           <div className="mb-4 p-4 bg-green-900/30 border border-green-600 rounded-lg text-green-200">
             ✓ {releaseSuccess}
