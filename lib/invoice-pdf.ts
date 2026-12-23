@@ -83,128 +83,138 @@ export function generateInvoicePDF(invoice: InvoiceForPDF): void {
     const contentWidth = pageWidth - margin * 2;
 
     const PRIMARY   = [15,  98, 254] as const;
-    const PRIMARY_L = [219, 234, 254] as const;
+    const RED       = [220, 38,  38] as const;
     const GRAY_D    = [30,  30,  30] as const;
-    const GRAY_M    = [100, 100, 100] as const;
-    const GRAY_L    = [240, 240, 240] as const;
-    const WHITE     = [255, 255, 255] as const;
+    const GRAY_M    = [110, 110, 110] as const;
+    const LINE      = [200, 200, 200] as const;
 
     const rp       = (n: number) => `Rp ${n.toLocaleString('id-ID')}`;
     const setColor = (...c: readonly [number,number,number]) => pdf.setTextColor(c[0], c[1], c[2]);
     const setFill  = (...c: readonly [number,number,number]) => pdf.setFillColor(c[0], c[1], c[2]);
     const setDraw  = (...c: readonly [number,number,number]) => pdf.setDrawColor(c[0], c[1], c[2]);
+    const hline = (yy: number, w = 0.2, c: readonly [number,number,number] = LINE) => {
+      setDraw(...c); pdf.setLineWidth(w);
+      pdf.line(margin, yy, margin + contentWidth, yy);
+    };
 
-    // ── HEADER BAND ──────────────────────────────────────────────
-    setFill(...PRIMARY);
-    pdf.rect(0, 0, pageWidth, 36, 'F');
-
+    // ── KOP (ringkas, tanpa blok warna) ──────────────────────────
+    let y = 10;
     try {
-      pdf.addImage('/logo.png', 'PNG', margin, 6, 22, 22);
+      pdf.addImage('/logo.png', 'PNG', margin, y, 10, 10);
     } catch { /* logo optional */ }
 
-    setColor(...WHITE);
-    pdf.setFontSize(18);
-    pdf.setFont('helvetica', 'bold');
-    pdf.text('PT. RAGASI', margin + 26, 16);
-    pdf.setFontSize(8);
-    pdf.setFont('helvetica', 'normal');
-    pdf.text('Distributor Produk Farmasi & Kesehatan', margin + 26, 22);
+    setColor(...PRIMARY);
+    pdf.setFontSize(12); pdf.setFont('helvetica', 'bold');
+    pdf.text('PT. RAGASI', margin + 12, y + 4.5);
+    setColor(...GRAY_M);
+    pdf.setFontSize(7); pdf.setFont('helvetica', 'normal');
+    pdf.text('Distributor Produk Farmasi & Kesehatan', margin + 12, y + 8.5);
 
-    pdf.setFontSize(22);
-    pdf.setFont('helvetica', 'bold');
-    pdf.text('INVOICE', pageWidth - margin, 18, { align: 'right' });
-    pdf.setFontSize(8);
-    pdf.setFont('helvetica', 'normal');
-    pdf.text('Dokumen Serah Terima Logistik', pageWidth - margin, 24, { align: 'right' });
+    setColor(...GRAY_D);
+    pdf.setFontSize(13); pdf.setFont('helvetica', 'bold');
+    pdf.text('INVOICE', pageWidth - margin, y + 4.5, { align: 'right' });
+    setColor(...GRAY_M);
+    pdf.setFontSize(7); pdf.setFont('helvetica', 'normal');
+    pdf.text('Dokumen Serah Terima Logistik', pageWidth - margin, y + 8.5, { align: 'right' });
 
-    let y = 44;
+    y += 12;
+    hline(y, 0.5, PRIMARY);
 
-    // ── PITA "BELUM RELEASE" (invoice belum disetujui keuangan) ──
+    // ── STATUS "BELUM RELEASE" (satu baris tipis) ────────────────
     const belumRelease = isBelumRelease(invoice);
     if (belumRelease) {
-      setFill(220, 38, 38);
-      pdf.rect(0, 36, pageWidth, 9, 'F');
-      setColor(...WHITE);
-      pdf.setFontSize(11); pdf.setFont('helvetica', 'bold');
-      pdf.text('STATUS: BELUM RELEASE', margin, 42);
-      pdf.setFontSize(7.5); pdf.setFont('helvetica', 'normal');
-      pdf.text('Menunggu persetujuan keuangan - isi & harga masih dapat berubah', pageWidth - margin, 42, { align: 'right' });
-      y = 51;
+      y += 1.5;
+      setFill(254, 226, 226);
+      pdf.rect(margin, y, contentWidth, 5.5, 'F');
+      setColor(...RED);
+      pdf.setFontSize(8); pdf.setFont('helvetica', 'bold');
+      pdf.text('STATUS: BELUM RELEASE', margin + 2, y + 3.9);
+      pdf.setFontSize(7); pdf.setFont('helvetica', 'normal');
+      pdf.text('Menunggu persetujuan keuangan - isi & harga masih dapat berubah', pageWidth - margin - 2, y + 3.9, { align: 'right' });
+      y += 5.5;
     }
 
-    // ── INFO GRID ────────────────────────────────────────────────
-    const leftW  = contentWidth * 0.55;
-    const rightX = margin + leftW + 6;
-    const rightW = contentWidth - leftW - 6;
-    const infoBoxH = 48;
+    // ── INFO (dua kolom teks, tanpa kotak) ───────────────────────
+    y += 5;
+    const promo = jenisOrderDariItems(invoice.items);
+    const statusOrder = promo ? LABEL_ORDER_PROMO[promo] : invoice.pb ? 'PB (Promo Bundling)' : 'Regular';
 
-    // Outlet box — 6 baris: name, NIO, ME, Cluster, Tempo, Status
-    setFill(...GRAY_L); setDraw(...GRAY_L);
-    pdf.roundedRect(margin, y, leftW, infoBoxH, 2, 2, 'F');
-    setColor(...PRIMARY);
-    pdf.setFontSize(7); pdf.setFont('helvetica', 'bold');
-    pdf.text('KEPADA', margin + 4, y + 7);
+    setColor(...GRAY_M);
+    pdf.setFontSize(6.5); pdf.setFont('helvetica', 'bold');
+    pdf.text('KEPADA', margin, y);
     setColor(...GRAY_D);
     pdf.setFontSize(10); pdf.setFont('helvetica', 'bold');
-    pdf.text(outlet.name || '-', margin + 4, y + 14);
-    pdf.setFontSize(8); pdf.setFont('helvetica', 'normal');
-    setColor(...GRAY_M);
-    pdf.text(`NIO     : ${outlet.NIO || outlet.nio || '-'}`,               margin + 4, y + 21);
-    pdf.text(`ME      : ${outlet.me || '-'}`,                              margin + 4, y + 27);
-    pdf.text(`Cluster : ${outlet.cluster || '-'}`,                         margin + 4, y + 33);
-    pdf.text(`Tempo   : ${outlet.top_hari != null ? `${outlet.top_hari} hari` : '-'}`, margin + 4, y + 39);
-    const promo = jenisOrderDariItems(invoice.items);
-    pdf.text(`Status  : ${promo ? LABEL_ORDER_PROMO[promo] : invoice.pb ? 'PB (Promo Bundling)' : 'Regular'}`, margin + 4, y + 45);
+    pdf.text(String(outlet.name || '-'), margin, y + 4.5);
 
-    // Invoice detail box
-    setFill(...PRIMARY_L); setDraw(...PRIMARY_L);
-    pdf.roundedRect(rightX, y, rightW, infoBoxH, 2, 2, 'F');
-    const infoRows = [
+    const leftRows: [string, string][] = [
+      ['NIO', String(outlet.NIO || outlet.nio || '-')],
+      ['ME', String(outlet.me || '-')],
+      ['Cluster', String(outlet.cluster || '-')],
+      ['Tempo', outlet.top_hari != null ? `${outlet.top_hari} hari` : '-'],
+      ['Status', statusOrder],
+    ];
+    // 2 kolom kecil di kiri: NIO/ME/Cluster  |  Tempo/Status
+    pdf.setFontSize(7.5);
+    leftRows.forEach(([label, value], i) => {
+      const col = i < 3 ? 0 : 1;
+      const row = i < 3 ? i : i - 3;
+      const lx = margin + col * 45;
+      const ly = y + 9 + row * 4;
+      setColor(...GRAY_M); pdf.setFont('helvetica', 'normal');
+      pdf.text(label, lx, ly);
+      setColor(...GRAY_D); pdf.setFont('helvetica', 'bold');
+      pdf.text(`: ${value}`, lx + 13, ly);
+    });
+
+    const rightRows: [string, string][] = [
       ['No. Faktur', invoice.faktur_number || '-'],
       ['No. Order',  formatOrderIdForPDF(invoice.order_id)],
       ['Tgl. Order', formatDateForPDF(invoice.released_at || invoice.order_created_at || invoice.created_at)],
       ['Fakturis',   invoice.faktur_officer_name || '-'],
     ];
-    infoRows.forEach(([label, value], i) => {
-      const iy = y + 9 + i * 9;
-      setColor(...PRIMARY);
-      pdf.setFontSize(7); pdf.setFont('helvetica', 'bold');
-      pdf.text(label, rightX + 4, iy);
-      setColor(...GRAY_D);
-      pdf.setFontSize(8); pdf.setFont('helvetica', 'normal');
-      pdf.text(String(value), rightX + rightW - 4, iy, { align: 'right' });
+    const rx = margin + contentWidth - 62;
+    rightRows.forEach(([label, value], i) => {
+      const ly = y + 1 + i * 4.5;
+      setColor(...GRAY_M); pdf.setFont('helvetica', 'normal');
+      pdf.text(label, rx, ly);
+      setColor(...GRAY_D); pdf.setFont('helvetica', 'bold');
+      pdf.text(String(value), pageWidth - margin, ly, { align: 'right' });
     });
 
-    y += infoBoxH + 6;
+    y += 9 + 2 * 4 + 4;
 
-    // ── TABLE HEADER ─────────────────────────────────────────────
-    // Columns: No(8) | Nama Barang(72) | Qty(14) | Harga(28) | Diskon(22) | Subtotal(38)
+    // ── TABEL ────────────────────────────────────────────────────
+    // No(7) | Nama Barang(85) | Qty(12) | Harga(26) | Diskon(16) | Subtotal(sisa)
     const COL = {
-      no:       { x: margin,           w: 8  },
-      name:     { x: margin + 8,       w: 72 },
-      qty:      { x: margin + 80,      w: 14 },
-      price:    { x: margin + 94,      w: 28 },
-      discount: { x: margin + 122,     w: 22 },
-      sub:      { x: margin + 144,     w: contentWidth - 144 },
+      no:       { x: margin,        w: 7  },
+      name:     { x: margin + 7,    w: 85 },
+      qty:      { x: margin + 92,   w: 12 },
+      price:    { x: margin + 104,  w: 26 },
+      discount: { x: margin + 130,  w: 16 },
+      sub:      { x: margin + 146,  w: contentWidth - 146 },
     };
+    const HEAD_H = 6;
+    const LINE_H = 3.6;
 
     const drawTableHeader = (yy: number) => {
-      setFill(...PRIMARY);
-      pdf.rect(margin, yy, contentWidth, 8, 'F');
-      setColor(...WHITE);
-      pdf.setFontSize(8); pdf.setFont('helvetica', 'bold');
-      pdf.text('No',          COL.no.x + 1,                    yy + 5.5);
-      pdf.text('Nama Barang', COL.name.x + 1,                  yy + 5.5);
-      pdf.text('Qty',         COL.qty.x + COL.qty.w,           yy + 5.5, { align: 'right' });
-      pdf.text('Harga',       COL.price.x + COL.price.w,       yy + 5.5, { align: 'right' });
-      pdf.text('Diskon',      COL.discount.x + COL.discount.w, yy + 5.5, { align: 'right' });
-      pdf.text('Subtotal',    COL.sub.x + COL.sub.w,           yy + 5.5, { align: 'right' });
-      return yy + 8;
+      setFill(239, 244, 255);
+      pdf.rect(margin, yy, contentWidth, HEAD_H, 'F');
+      hline(yy, 0.4, PRIMARY);
+      hline(yy + HEAD_H, 0.4, PRIMARY);
+      setColor(...PRIMARY);
+      pdf.setFontSize(7.5); pdf.setFont('helvetica', 'bold');
+      const ty = yy + 4.1;
+      pdf.text('No',          COL.no.x + 1,                    ty);
+      pdf.text('Nama Barang', COL.name.x + 1,                  ty);
+      pdf.text('Qty',         COL.qty.x + COL.qty.w,           ty, { align: 'right' });
+      pdf.text('Harga',       COL.price.x + COL.price.w,       ty, { align: 'right' });
+      pdf.text('Diskon',      COL.discount.x + COL.discount.w, ty, { align: 'right' });
+      pdf.text('Subtotal',    COL.sub.x + COL.sub.w,           ty, { align: 'right' });
+      return yy + HEAD_H;
     };
 
     y = drawTableHeader(y);
 
-    // ── TABLE ROWS ───────────────────────────────────────────────
     let total = 0;
     items.forEach((item, idx) => {
       const itemName = item.product_name || item.nama_barang || item.name || item.customName || item.product?.name || '-';
@@ -215,93 +225,85 @@ export function generateInvoicePDF(invoice: InvoiceForPDF): void {
       const subtotal = item.subtotal ?? qty * price * (1 - discount / 100);
       total += subtotal;
 
-      const nameLines = pdf.splitTextToSize(itemName, COL.name.w - 2);
-      const rowH = Math.max(nameLines.length * 4.5, 7);
+      pdf.setFontSize(7.5); pdf.setFont('helvetica', 'normal');
+      const nameLines = pdf.splitTextToSize(String(itemName), COL.name.w - 2);
+      const rowH = nameLines.length * LINE_H + 1.6;
 
-      if (y + rowH > pageHeight - 40) {
+      if (y + rowH > pageHeight - 14) {
         pdf.addPage();
-        y = drawTableHeader(16);
+        y = drawTableHeader(12);
+        pdf.setFontSize(7.5); pdf.setFont('helvetica', 'normal');
       }
 
-      if (idx % 2 === 0) {
-        setFill(248, 250, 255); setDraw(248, 250, 255);
-        pdf.rect(margin, y, contentWidth, rowH, 'F');
+      const ty = y + 3.6;
+      setColor(...GRAY_D);
+      pdf.text(`${idx + 1}`, COL.no.x + 1, ty);
+      nameLines.forEach((line: string, li: number) => {
+        pdf.text(line, COL.name.x + 1, ty + li * LINE_H);
+      });
+      pdf.text(`${qty}`,  COL.qty.x + COL.qty.w,     ty, { align: 'right' });
+      pdf.text(rp(price), COL.price.x + COL.price.w, ty, { align: 'right' });
+
+      if (discount > 0) {
+        setColor(...RED);
+        pdf.text(`${discount.toLocaleString('id-ID')}%`, COL.discount.x + COL.discount.w, ty, { align: 'right' });
+      } else {
+        setColor(...GRAY_M);
+        pdf.text('-', COL.discount.x + COL.discount.w, ty, { align: 'right' });
       }
 
       setColor(...GRAY_D);
-      pdf.setFontSize(8); pdf.setFont('helvetica', 'normal');
-      pdf.text(`${idx + 1}`, COL.no.x + 1, y + 5);
-      nameLines.forEach((line: string, li: number) => {
-        pdf.text(line, COL.name.x + 1, y + 5 + li * 4.5);
-      });
-      pdf.text(`${qty}`,  COL.qty.x + COL.qty.w,           y + 5, { align: 'right' });
-      pdf.text(rp(price), COL.price.x + COL.price.w,       y + 5, { align: 'right' });
-
-      if (discount > 0) {
-        setColor(220, 50, 50);
-        pdf.text(`${discount.toLocaleString('id-ID')}%`, COL.discount.x + COL.discount.w, y + 5, { align: 'right' });
-        setColor(...GRAY_D);
-      } else {
-        setColor(...GRAY_M);
-        pdf.text('-', COL.discount.x + COL.discount.w, y + 5, { align: 'right' });
-        setColor(...GRAY_D);
-      }
-
       pdf.setFont('helvetica', 'bold');
-      pdf.text(rp(subtotal), COL.sub.x + COL.sub.w, y + 5, { align: 'right' });
-      pdf.setFont('helvetica', 'normal');
+      pdf.text(rp(subtotal), COL.sub.x + COL.sub.w, ty, { align: 'right' });
 
-      setDraw(220, 220, 220); pdf.setLineWidth(0.2);
-      pdf.line(margin, y + rowH, margin + contentWidth, y + rowH);
+      hline(y + rowH, 0.1, [225, 225, 225]);
       y += rowH;
     });
 
     // ── TOTAL ────────────────────────────────────────────────────
-    y += 3;
-    setFill(...PRIMARY);
-    pdf.rect(margin + contentWidth * 0.55, y, contentWidth * 0.45, 10, 'F');
-    setColor(...WHITE);
+    if (y + 8 > pageHeight - 14) { pdf.addPage(); y = 12; }
+    hline(y, 0.4, PRIMARY);
+    setColor(...GRAY_M);
+    pdf.setFontSize(7.5); pdf.setFont('helvetica', 'normal');
+    pdf.text(`${items.length} item`, margin + 1, y + 4.8);
+    setColor(...PRIMARY);
     pdf.setFontSize(10); pdf.setFont('helvetica', 'bold');
-    pdf.text('TOTAL', margin + contentWidth * 0.57, y + 7);
-    pdf.text(rp(total), margin + contentWidth, y + 7, { align: 'right' });
+    pdf.text('TOTAL', COL.price.x + COL.price.w, y + 5, { align: 'right' });
+    pdf.text(rp(total), COL.sub.x + COL.sub.w, y + 5, { align: 'right' });
+    y += 7;
+    hline(y, 0.4, PRIMARY);
 
-    // ── SIGNATURE ────────────────────────────────────────────────
-    y += 18;
-    if (y > pageHeight - 50) { pdf.addPage(); y = 20; }
+    // ── TANDA TANGAN (tanpa kotak) ───────────────────────────────
+    y += 7;
+    const SIG_H = 20;
+    if (y + SIG_H > pageHeight - 10) { pdf.addPage(); y = 14; }
 
-    const sigW = contentWidth / 3 - 4;
+    const sigColW = contentWidth / 3;
     const sigLabels = ['Dibuat Oleh', 'Diperiksa Oleh', 'Diterima Oleh'];
-    [0, 1, 2].forEach((si) => {
-      const sx = margin + si * (contentWidth / 3);
-      setDraw(...GRAY_M); pdf.setLineWidth(0.3);
-      setFill(250, 250, 250);
-      pdf.roundedRect(sx, y, sigW, 28, 2, 2, 'FD');
-      setColor(...PRIMARY);
-      pdf.setFontSize(7); pdf.setFont('helvetica', 'bold');
-      pdf.text(sigLabels[si], sx + sigW / 2, y + 5, { align: 'center' });
-      setDraw(...GRAY_M);
-      pdf.line(sx + 8, y + 23, sx + sigW - 8, y + 23);
+    sigLabels.forEach((label, si) => {
+      const cx = margin + si * sigColW + sigColW / 2;
       setColor(...GRAY_M);
-      pdf.setFontSize(7); pdf.setFont('helvetica', 'normal');
-      pdf.text('( ________________ )', sx + sigW / 2, y + 27, { align: 'center' });
+      pdf.setFontSize(7.5); pdf.setFont('helvetica', 'normal');
+      pdf.text(label, cx, y, { align: 'center' });
+      setDraw(...GRAY_M); pdf.setLineWidth(0.2);
+      pdf.line(cx - 22, y + 16, cx + 22, y + 16);
     });
 
-    // ── FOOTER ───────────────────────────────────────────────────
-    setFill(...PRIMARY);
-    pdf.rect(0, pageHeight - 10, pageWidth, 10, 'F');
-    setColor(...WHITE);
-    pdf.setFontSize(7); pdf.setFont('helvetica', 'normal');
-    pdf.text('PT. RAGASI — Dokumen ini dicetak secara otomatis oleh sistem', pageWidth / 2, pageHeight - 4, { align: 'center' });
+    // ── FOOTER (teks kecil + nomor halaman) ──────────────────────
+    const pages = pdf.getNumberOfPages();
+    for (let pg = 1; pg <= pages; pg++) {
+      pdf.setPage(pg);
+      setColor(160, 160, 160);
+      pdf.setFontSize(6.5); pdf.setFont('helvetica', 'normal');
+      pdf.text('PT. RAGASI - Dokumen ini dicetak secara otomatis oleh sistem', margin, pageHeight - 6);
+      pdf.text(`Hal ${pg}/${pages}`, pageWidth - margin, pageHeight - 6, { align: 'right' });
 
-    // Watermark samar di setiap halaman untuk invoice yang belum release
-    if (belumRelease) {
-      const pages = pdf.getNumberOfPages();
-      for (let pg = 1; pg <= pages; pg++) {
-        pdf.setPage(pg);
+      // Watermark samar untuk invoice yang belum release
+      if (belumRelease) {
         pdf.saveGraphicsState();
-        pdf.setGState(new GState({ opacity: 0.12 }));
-        setColor(220, 38, 38);
-        pdf.setFontSize(64); pdf.setFont('helvetica', 'bold');
+        pdf.setGState(new GState({ opacity: 0.1 }));
+        setColor(...RED);
+        pdf.setFontSize(60); pdf.setFont('helvetica', 'bold');
         pdf.text('BELUM RELEASE', pageWidth / 2, pageHeight / 2 + 20, { align: 'center', angle: 35 });
         pdf.restoreGraphicsState();
       }
