@@ -27,6 +27,7 @@ import DataOutletManager from '@/app/components/DataOutletManager';
 import DataBarangManager from '@/app/components/DataBarangManager';
 import RekapBarangKosong from '@/app/components/RekapBarangKosong';
 import BarangPromo from '@/app/components/BarangPromo';
+import InvoiceAgingTable from '@/app/components/InvoiceAgingTable';
 
 type SalesReportRow = {
   no_outlet: string;
@@ -197,6 +198,7 @@ const SUPER_MENU = [
   { key: 'data-barang',          label: 'Data Barang',   icon: '📦', color: 'green'  },
   { key: 'barang-kosong',        label: 'Barang Kosong', icon: '📋', color: 'green'  },
   { key: 'barang-promo',         label: 'Barang Promo',  icon: '🏷️', color: 'green'  },
+  { key: 'cek-faktur',           label: 'Cek Faktur',    icon: '🔎', color: 'green'  },
   { key: 'report-sales',         label: 'Report Sales',  icon: '📈', color: 'green'  },
   { key: 'akses-halaman',        label: 'Akses Halaman', icon: '🔗', color: 'purple' },
   { key: 'kelola-data',          label: 'Kelola Data',   icon: '🗑️', color: 'red'    },
@@ -222,7 +224,7 @@ export default function AdminSuperDashboard() {
   }, []);
 
   // Tab state
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'pengajuan-diskon' | 'historis-pengambilan' | 'report-sales' | 'akses-halaman' | 'kelola-data' | 'daftar-harga' | 'data-outlet' | 'data-barang' | 'barang-kosong' | 'barang-promo'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'pengajuan-diskon' | 'historis-pengambilan' | 'report-sales' | 'akses-halaman' | 'kelola-data' | 'daftar-harga' | 'data-outlet' | 'data-barang' | 'barang-kosong' | 'barang-promo' | 'cek-faktur'>('dashboard');
   // Menu samping: laci di HP (tertutup awalnya), kolom di layar lebar (terbuka awalnya)
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuDesktop, setMenuDesktop] = useState(true);
@@ -2374,6 +2376,15 @@ export default function AdminSuperDashboard() {
           <div className="bg-gray-50 rounded-xl p-3 sm:p-4">
             <BarangPromo />
           </div>
+        </div>
+      )}
+
+      {/* CEK FAKTUR TAB (sama dengan Keuangan, termasuk upload) */}
+      {activeTab === 'cek-faktur' && (
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8">
+          <h2 className="text-lg sm:text-2xl font-bold text-white mb-1">🔎 Cek Faktur</h2>
+          <p className="text-gray-400 text-xs sm:text-sm mb-4">Upload &amp; filter faktur piutang per outlet, konfirmasi yang sudah lewat jatuh tempo</p>
+          <InvoiceAgingTable canUpload={true} />
         </div>
       )}
 
