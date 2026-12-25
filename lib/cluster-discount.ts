@@ -10,8 +10,10 @@ export const CLUSTER_OPTIONS: { code: ClusterCode; label: string; description: s
 export const BONUS_THRESHOLD = 333000;
 /** Diskon untuk pembelian stripan (kurang dari 1 box). */
 export const STRIP_DISCOUNT = 7.5;
-/** Satuan kecil yang dianggap "stripan". */
-const STRIP_UNITS = ['STR', 'BLS'];
+/** Pembelian stripan dengan nilai (qty × HJR) mulai dari angka ini memakai skema cluster outlet. */
+export const STRIP_MIN_CLUSTER = 65000;
+/** Satuan kecil yang dianggap "stripan" (strip, blister, ampul, vial). */
+const STRIP_UNITS = ['STR', 'BLS', 'AMP', 'VIAL'];
 
 export type PurchaseUnitInfo = {
   /** Jumlah yang dipesan dalam satuan kecil (Sat K). */
@@ -22,7 +24,7 @@ export type PurchaseUnitInfo = {
   satuan?: string | null;
 };
 
-/** true jika barang STR/BLS dibeli kurang dari 1 box (pembelian stripan). */
+/** true jika barang STR/BLS/AMP/VIAL dibeli kurang dari 1 box (pembelian stripan). */
 export function isStripPurchase(info?: PurchaseUnitInfo): boolean {
   if (!info) return false;
   const satuan = (info.satuan || '').trim().toUpperCase();
@@ -37,7 +39,8 @@ export function isStripPurchase(info?: PurchaseUnitInfo): boolean {
  *
  * Urutan aturan:
  *   1. GOL CG 30% / ED 50% (semua cluster, termasuk pembelian stripan)
- *   2. Pembelian stripan (STR/BLS, qty < ISI 1 box) → 7,5%
+ *   2. Pembelian stripan (STR/BLS/AMP/VIAL, qty < ISI 1 box) → 7,5%,
+ *      KECUALI nilai pembelian (qty × HJR) ≥ Rp 65.000 → ikut skema cluster di bawah
  *   3. Skema cluster (barang TP juga mengikuti skema cluster outlet, tanpa diskon khusus)
  *   Skema cluster C1/C2/C3 (bonus +2,5% jika nilai pembelian barang ≥ Rp 333.000)
  */
@@ -56,7 +59,8 @@ export function computeDiscountRate(
   if (golU === 'ED') return 50;
 
   // ===== PEMBELIAN STRIPAN (kurang dari 1 box) =====
-  if (isStripPurchase(unit)) return STRIP_DISCOUNT;
+  // subtotal = qty × HJR (sebelum diskon). Mulai Rp 65.000 → skema cluster outlet.
+  if (isStripPurchase(unit) && subtotal < STRIP_MIN_CLUSTER) return STRIP_DISCOUNT;
 
   // Barang TP tidak lagi punya diskon khusus: mengikuti skema cluster outlet di bawah.
   void proU;
@@ -127,7 +131,7 @@ export function getClusterTerms(cluster: ClusterCode): ClusterTerms {
   });
 
   const general = [
-    'Pembelian stripan (barang satuan STR/BLS dibeli kurang dari 1 box): diskon 7,5% (menggantikan skema cluster).',
+    'Pembelian stripan (barang satuan STR/BLS/AMP/VIAL dibeli kurang dari 1 box): diskon 7,5% (menggantikan skema cluster). Jika nilai pembelian barang itu (qty × harga) mencapai Rp 65.000 atau lebih, berlaku diskon cluster outlet.',
     'Golongan CG: diskon flat 30% (berlaku di semua cluster).',
     'Golongan ED: diskon flat 50% (berlaku di semua cluster).',
     'Barang TP: diskon mengikuti skema cluster outlet (sama seperti barang lain).',
