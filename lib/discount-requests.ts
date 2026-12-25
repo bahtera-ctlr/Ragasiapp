@@ -814,27 +814,39 @@ export async function getFilteredInvoiceHistoryReadOnly(filters: {
 
 /**
  * Delete ALL rows in invoice_history. Super admin only.
- * Uses batched fetch-then-delete (500 rows at a time) to avoid PostgREST bulk-delete restrictions.
+ * Hanya menghapus baris yang SUDAH ADA saat tombol ditekan (created_at <= batas), supaya data
+ * yang di-upload selama proses hapus berjalan tidak ikut terhapus.
+ * Hapus per 500 baris (batas PostgREST), onProgress dipanggil dengan jumlah yang sudah terhapus.
  */
-export async function deleteAllInvoiceHistory(): Promise<{ count?: number; error?: string }> {
+export async function deleteAllInvoiceHistory(
+  onProgress?: (deleted: number) => void
+): Promise<{ count?: number; error?: string }> {
   try {
     const auth = await invoiceAuthCheck();
     if ('error' in auth) return { error: auth.error };
 
-    let totalDeleted = 0;
+    // Batas waktu: baris terbaru yang ada sekarang
+    const { data: terbaru, error: batasError } = await supabase
+      .from('invoice_history')
+      .select('created_at')
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (batasError) return { error: batasError.message };
+    if (!terbaru || terbaru.length === 0) return { count: 0 };
+    const batas = terbaru[0].created_at as string;
 
+    let totalDeleted = 0;
     while (true) {
-      // Fetch a batch of IDs to delete
       const { data: rows, error: fetchError } = await supabase
         .from('invoice_history')
         .select('id')
+        .lte('created_at', batas)
         .limit(500);
 
       if (fetchError) return { error: fetchError.message };
       if (!rows || rows.length === 0) break;
 
       const ids = rows.map((r: { id: string }) => r.id);
-
       const { error: deleteError } = await supabase
         .from('invoice_history')
         .delete()
@@ -842,6 +854,7 @@ export async function deleteAllInvoiceHistory(): Promise<{ count?: number; error
 
       if (deleteError) return { error: deleteError.message };
       totalDeleted += ids.length;
+      onProgress?.(totalDeleted);
 
       if (ids.length < 500) break; // last batch
     }

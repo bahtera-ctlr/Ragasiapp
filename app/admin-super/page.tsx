@@ -322,6 +322,8 @@ export default function AdminSuperDashboard() {
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadingCSV, setUploadingCSV] = useState(false);
+  // Jumlah baris terhapus selama proses Hapus Semua berjalan (null = tidak sedang menghapus)
+  const [hapusProgress, setHapusProgress] = useState<number | null>(null);
   const [pivotViewMode, setPivotViewMode] = useState<'pivot' | 'raw'>('pivot');
   const [loadingFilter, setLoadingFilter] = useState(false);
   const fetchingHistoryRef = useRef(false);
@@ -939,10 +941,13 @@ export default function AdminSuperDashboard() {
   };
 
   const handleDeleteAllInvoice = async () => {
-    if (!confirm('Hapus SEMUA data historis penjualan dari database? Aksi ini tidak bisa dibatalkan.')) return;
+    if (uploadingCSV) { alert('Upload sedang berjalan. Tunggu sampai selesai.'); return; }
+    const ketik = prompt(`Hapus SEMUA ${invoiceCount > 0 ? invoiceCount.toLocaleString('id-ID') + ' ' : ''}data historis penjualan? Aksi ini tidak bisa dibatalkan.\n\nKetik HAPUS untuk melanjutkan:`);
+    if ((ketik ?? '').trim().toUpperCase() !== 'HAPUS') return;
     setLoadingHistory(true);
+    setHapusProgress(0);
     try {
-      const result = await deleteAllInvoiceHistory();
+      const result = await deleteAllInvoiceHistory((n) => setHapusProgress(n));
       if (result.error) {
         alert(`Gagal hapus data: ${result.error}`);
       } else {
@@ -964,6 +969,7 @@ export default function AdminSuperDashboard() {
       }
     } finally {
       setLoadingHistory(false);
+      setHapusProgress(null);
     }
   };
 
@@ -1091,6 +1097,11 @@ export default function AdminSuperDashboard() {
       alert('Harap upload file CSV');
       return;
     }
+    if (hapusProgress !== null) {
+      alert('Penghapusan data lama masih berjalan. Tunggu sampai muncul pesan "berhasil dihapus", baru upload.');
+      e.target.value = '';
+      return;
+    }
 
     setUploadingCSV(true);
     try {
@@ -1152,6 +1163,21 @@ export default function AdminSuperDashboard() {
 
       const records: Partial<InvoiceHistory>[] = [];
       let skippedRows = 0;
+      // Hitung yang BENAR-BENAR tersimpan di database (bukan sekadar terbaca dari file)
+      let tersimpan = 0;
+      const gagalBatch: string[] = [];
+      const simpanBatch = async () => {
+        const jumlah = records.length;
+        const batchResult = await batchInsertInvoiceHistoryWithOutlets(records as InvoiceHistory[], 5000);
+        tersimpan += batchResult.count ?? 0;
+        if (batchResult.error) {
+          console.warn(`Batch insert warning: ${batchResult.error}`);
+          gagalBatch.push(batchResult.error);
+        } else if ((batchResult.count ?? 0) < jumlah) {
+          gagalBatch.push(`${jumlah - (batchResult.count ?? 0)} baris tidak tersimpan`);
+        }
+        records.length = 0; // Clear array to free memory
+      };
 
       // Read and process file chunk by chunk
       while (offset < fileSize) {
@@ -1261,13 +1287,7 @@ export default function AdminSuperDashboard() {
           // Batch insert every 50K rows to free memory
           if (records.length >= 50000) {
             console.log(`Inserting batch of ${records.length} records...`);
-            const batchResult = await batchInsertInvoiceHistoryWithOutlets(records as InvoiceHistory[], 5000);
-            if (batchResult.error) {
-              console.warn(`Batch insert warning: ${batchResult.error}`);
-            } else {
-              console.log(`Batch inserted: ${batchResult.count} records`);
-            }
-            records.length = 0; // Clear array to free memory
+            await simpanBatch();
           }
         }
       }
@@ -1288,16 +1308,14 @@ export default function AdminSuperDashboard() {
       // Final batch insert
       if (records.length > 0) {
         console.log(`Inserting final batch of ${records.length} records...`);
-        const batchResult = await batchInsertInvoiceHistoryWithOutlets(records as InvoiceHistory[], 5000);
-        if (batchResult.error) {
-          console.error('Final batch error:', batchResult.error);
-          alert(`Error pada batch akhir: ${batchResult.error}`);
-          return;
-        }
+        await simpanBatch();
       }
 
       const dataRows = linesParsed - 1;
-      let summary = `✅ ${dataRows - rejectedCount} dari ${dataRows} baris berhasil di-upload ke database. (${skippedRows} baris kosong dilewati)`;
+      const siapSimpan = dataRows - rejectedCount;
+      let summary = tersimpan === siapSimpan && gagalBatch.length === 0
+        ? `✅ ${tersimpan.toLocaleString('id-ID')} dari ${dataRows.toLocaleString('id-ID')} baris berhasil tersimpan di database. (${skippedRows} baris kosong dilewati)`
+        : `⚠️ UPLOAD TIDAK LENGKAP: hanya ${tersimpan.toLocaleString('id-ID')} dari ${siapSimpan.toLocaleString('id-ID')} baris yang tersimpan di database.\n\nSebaiknya Hapus Semua Data lalu upload ulang file ini.\n\nDetail: ${gagalBatch.slice(0, 3).join(' | ').slice(0, 400)}`;
       if (tglFromBlnCount > 0) {
         summary += `\n\n⚠️ ${tglFromBlnCount} baris tanggalnya tidak terbaca, sehingga diisi tanggal 1 dari kolom Bln.`;
       }
@@ -2119,7 +2137,7 @@ export default function AdminSuperDashboard() {
               {invoiceCount > 0 && (
                 <button
                   onClick={handleDeleteAllInvoice}
-                  disabled={loadingHistory}
+                  disabled={loadingHistory || uploadingCSV}
                   className="bg-red-700 hover:bg-red-600 disabled:bg-gray-600 text-white font-medium py-2 px-4 rounded-lg transition-colors text-sm"
                 >
                   🗑️ Hapus Semua Data
@@ -2127,12 +2145,21 @@ export default function AdminSuperDashboard() {
               )}
               <button
                 onClick={() => setShowUploadModal(true)}
-                className="bg-green-600 hover:bg-green-700 text-white font-medium py-2 px-4 rounded-lg transition-colors"
+                disabled={hapusProgress !== null}
+                title={hapusProgress !== null ? 'Tunggu penghapusan selesai' : undefined}
+                className="bg-green-600 hover:bg-green-700 disabled:bg-gray-600 disabled:cursor-not-allowed text-white font-medium py-2 px-4 rounded-lg transition-colors"
               >
                 📤 Upload CSV
               </button>
             </div>
           </div>
+
+          {hapusProgress !== null && (
+            <div className="p-4 bg-red-900/40 border border-red-600 rounded-lg text-red-100">
+              <p className="font-semibold">⏳ Sedang menghapus data historis lama… {hapusProgress.toLocaleString('id-ID')}{invoiceCount > 0 ? ` dari ${invoiceCount.toLocaleString('id-ID')}` : ''} baris terhapus</p>
+              <p className="text-sm text-red-200 mt-1">Jangan tutup atau refresh halaman. Upload CSV bisa dilakukan setelah muncul pesan &quot;berhasil dihapus&quot;.</p>
+            </div>
+          )}
 
           {/* Filter */}
           <div className="flex gap-3 flex-wrap">
