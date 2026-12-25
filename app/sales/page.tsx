@@ -1413,7 +1413,7 @@ function tambahPengganti(item: RbkItem, pengganti: Product) {
 // Data barang yang sudah disiapkan untuk pencocokan teks pesanan
 const indeksBarang = useMemo(
   () => buatIndeks(products, (p) => ({
-    nama: p.name, nb: p.nomor_barang, satuan: p.satuan, stok: p.stock ?? 0, harga: p.price ?? 0,
+    nama: p.name, nb: p.nomor_barang, satuan: p.satuan, stok: p.stock ?? 0, harga: p.price ?? 0, komposisi: p.komposisi,
   })),
   [products]
 );
@@ -1421,7 +1421,7 @@ const indeksBarang = useMemo(
 // Pencarian barang (cari satu barang, ganti barang, koreksi RBK) hanya dari barang jenis order ini
 const indeksAktif = useMemo(
   () => (jenisOrder === 'REGULER' ? indeksBarang : buatIndeks(produkAktif, (p) => ({
-    nama: p.name, nb: p.nomor_barang, satuan: p.satuan, stok: p.stock ?? 0, harga: p.price ?? 0,
+    nama: p.name, nb: p.nomor_barang, satuan: p.satuan, stok: p.stock ?? 0, harga: p.price ?? 0, komposisi: p.komposisi,
   }))),
   [jenisOrder, indeksBarang, produkAktif]
 );

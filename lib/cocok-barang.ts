@@ -13,6 +13,8 @@ export type BarangCocok = {
   satuan: string | null;
   stok: number;
   harga: number;
+  /** Untuk kotak cari: barang dengan komposisi yang cocok ikut tampil (mis. "amox" → Yusimox) */
+  komposisi?: string | null;
 };
 
 /** Bentuk yang tersirat dari satuan pesanan. 'box' = box/pak, '' = tidak jelas. */
@@ -136,13 +138,14 @@ export async function simpanAlias(nama: string, line: string, productId: string)
 
 // ---------- Pencocokan ----------
 
-type Siap<T> = { asli: T; b: BarangCocok; norm: string; kata: string[]; inti: string[]; arsip: boolean };
+type Siap<T> = { asli: T; b: BarangCocok; norm: string; kata: string[]; inti: string[]; arsip: boolean; komp: string; kataKomp: string[] };
 export type IndeksBarang<T> = { semua: Siap<T>[]; byNb: Map<string, Siap<T>> };
 
 export function buatIndeks<T>(daftar: T[], ambil: (x: T) => BarangCocok): IndeksBarang<T> {
   const semua = daftar.map((asli) => {
     const b = ambil(asli);
-    return { asli, b, norm: normStr(b.nama), kata: token(b.nama), inti: token(namaInti(b.nama)), arsip: b.stok <= 0 && b.harga <= 0 };
+    const komp = (b.komposisi ?? '').toLowerCase();
+    return { asli, b, norm: normStr(b.nama), kata: token(b.nama), inti: token(namaInti(b.nama)), arsip: b.stok <= 0 && b.harga <= 0, komp, kataKomp: token(komp) };
   });
   const byNb = new Map<string, Siap<T>>();
   for (const s of semua) {
@@ -267,10 +270,23 @@ export function cariBarang<T>(q: string, idx: IndeksBarang<T>, batas = 40): T[] 
   const urut = (a: Siap<T>, b: Siap<T>) =>
     Number(b.b.nama.toLowerCase().startsWith(teks)) - Number(a.b.nama.toLowerCase().startsWith(teks)) ||
     Number(a.arsip) - Number(b.arsip) || Number(b.b.stok > 0) - Number(a.b.stok > 0) || a.b.nama.localeCompare(b.b.nama);
-  const cocok = idx.semua.filter((s) =>
-    s.b.nama.toLowerCase().includes(teks) || (s.b.nb ?? '').startsWith(teks) ||
-    kata.every((w) => s.kata.some((n) => (angka(w) ? n === w : n.startsWith(w) || (w.length >= 3 && n.includes(w))))));
-  if (cocok.length > 0) return cocok.sort(urut).slice(0, batas).map((s) => s.asli);
+  const kataAda = (w: string, daftar: string[]) =>
+    daftar.some((n) => (angka(w) ? n === w || n.startsWith(w) : n.startsWith(w) || (w.length >= 3 && n.includes(w))));
+  const cocokNama = (s: Siap<T>) =>
+    s.b.nama.toLowerCase().includes(teks) || (s.b.nb ?? '').startsWith(teks) || kata.every((w) => kataAda(w, s.kata));
+  // Cocok komposisi: tiap kata ada di komposisi atau di nama (mis. "amox" → Yusimox, "amox 500" → Amoxicillin 500mg)
+  const cocokKomp = (s: Siap<T>) =>
+    s.komp !== '' && teks.length >= 3 && (s.komp.includes(teks) ||
+      (kata.some((w) => !angka(w) && kataAda(w, s.kataKomp)) && kata.every((w) => kataAda(w, s.kataKomp) || kataAda(w, s.kata))));
+  // Urutan: stok ready dulu (cocok nama atau komposisi), lalu yang habis, terakhir arsip.
+  // Di kelompok yang sama, cocok nama tampil sebelum cocok komposisi.
+  const hasil = idx.semua
+    .map((s) => ({ s, nama: cocokNama(s) }))
+    .filter((x) => x.nama || cocokKomp(x.s))
+    .sort((a, b) =>
+      Number(a.s.arsip) - Number(b.s.arsip) || Number(b.s.b.stok > 0) - Number(a.s.b.stok > 0) ||
+      Number(b.nama) - Number(a.nama) || urut(a.s, b.s));
+  if (hasil.length > 0) return hasil.slice(0, batas).map((x) => x.s.asli);
   const merek = kata.find((w) => !angka(w)) ?? '';
   return idx.semua
     .map((s) => ({ s, skor: s.inti.some((w) => hampirSama(merek, w)) ? 100 : calculateSimilarity(q, s.b.nama) }))
