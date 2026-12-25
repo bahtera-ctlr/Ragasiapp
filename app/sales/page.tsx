@@ -132,6 +132,8 @@ export default function SalesPage() {
   const [shippingRequest, setShippingRequest] = useState<'OTS' | 'REGULER ONGKIR' | 'REGULER FREE ONGKIR' | 'EXPRESS' | 'SAME DAY'>('REGULER ONGKIR');
   // Ongkir Express diisi manual oleh ME
   const [ongkirExpress, setOngkirExpress] = useState<string>("");
+  // Outlet sudah kena ongkir di order lain hari ini → ongkir Reguler tidak ditagih lagi
+  const [ongkirHariIni, setOngkirHariIni] = useState<{ orderId: string } | null>(null);
   const [qty, setQty] = useState(1);
   const qtyState = qty; // dipakai di handleAddItem (yang punya variabel lokal bernama qty)
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -1098,6 +1100,14 @@ function handleAddItem() {
     return { count: (res.dicatat ?? 0) + (res.sudah_ada ?? 0), error: null };
   }
 
+  /** Ongkir sekali sehari per outlet: null = belum kena ongkir hari ini (atau fungsi DB belum ada). */
+  async function cekOngkirHariIni(outletId: string): Promise<{ orderId: string } | null> {
+    const { data, error } = await supabase.rpc('cek_ongkir_hari_ini', { p_outlet_id: outletId });
+    if (error) { console.warn('cek_ongkir_hari_ini:', error.message); return null; }
+    const res = (data ?? {}) as { sudah?: boolean; order_id?: string | null };
+    return res.sudah && res.order_id ? { orderId: res.order_id } : null;
+  }
+
   async function handleSubmitOrder() {
   if (submitting) return;
   if (!selectedOutlet || (cart.length === 0 && rbkItems.length === 0)) {
@@ -1151,10 +1161,17 @@ function handleAddItem() {
     return;
   }
 
+  // Cek ulang tepat sebelum simpan: mungkin ME lain baru saja order ke outlet ini dengan ongkir
+  let ongkirOrder = ongkir;
+  if (shippingRequest === 'REGULER ONGKIR') {
+    const cek = await cekOngkirHariIni(selectedOutlet.id);
+    if (cek) { ongkirOrder = 0; setOngkirHariIni(cek); }
+  }
+
   // Pecah cart menjadi chunks maks MAX_FAKTUR_ITEMS
   // Ongkir dibebankan sekali, sebagai baris "Ongkos Kirim" di invoice pertama
   const chunks: CartItem[][] = [];
-  const firstSize = ongkir > 0 ? MAX_FAKTUR_ITEMS - 1 : MAX_FAKTUR_ITEMS;
+  const firstSize = ongkirOrder > 0 ? MAX_FAKTUR_ITEMS - 1 : MAX_FAKTUR_ITEMS;
   chunks.push(cart.slice(0, firstSize));
   for (let i = firstSize; i < cart.length; i += MAX_FAKTUR_ITEMS) {
     chunks.push(cart.slice(i, i + MAX_FAKTUR_ITEMS));
@@ -1163,10 +1180,10 @@ function handleAddItem() {
     product_id: null,
     product_name: `Ongkos Kirim (${shippingRequest})`,
     quantity: 1,
-    price: ongkir,
+    price: ongkirOrder,
     discount: 0,
     is_custom: true,
-    subtotal: ongkir,
+    subtotal: ongkirOrder,
   };
 
   const toPayload = (items: CartItem[]) => items.map((item) => ({
@@ -1185,8 +1202,8 @@ function handleAddItem() {
 
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
-    const withOngkir = i === 0 && ongkir > 0;
-    const chunkTotal = chunk.reduce((acc, item) => acc + item.subtotal, 0) + (withOngkir ? ongkir : 0);
+    const withOngkir = i === 0 && ongkirOrder > 0;
+    const chunkTotal = chunk.reduce((acc, item) => acc + item.subtotal, 0) + (withOngkir ? ongkirOrder : 0);
     const payload = withOngkir ? [...toPayload(chunk), ongkirLine] : toPayload(chunk);
 
     const { data, error } = await supabase.rpc("create_sales_order_v2", {
@@ -1230,10 +1247,10 @@ function handleAddItem() {
   const orderData = {
     outlet: selectedOutlet,
     items: cart,
-    total: total + ongkir,
+    total: total + ongkirOrder,
     invoiceCount: chunks.length,
     shipping: shippingRequest,
-    ongkir,
+    ongkir: ongkirOrder,
     jenis: jenisOrder,
   };
 
@@ -1295,10 +1312,20 @@ function handleAddItem() {
   const ONGKIR_REGULER = 5000;
   const ongkir =
     shippingRequest === 'REGULER ONGKIR'
-      ? ONGKIR_REGULER
+      ? (ongkirHariIni ? 0 : ONGKIR_REGULER)
       : shippingRequest === 'EXPRESS'
       ? Math.max(0, Math.round(Number(ongkirExpress.replace(/\D/g, '')) || 0))
       : 0;
+
+// Saat outlet dipilih: cek apakah hari ini outlet ini sudah kena ongkir di order lain
+const outletIdTerpilih = selectedOutlet?.id;
+useEffect(() => {
+  setOngkirHariIni(null);
+  if (!outletIdTerpilih) return;
+  let batal = false;
+  cekOngkirHariIni(outletIdTerpilih).then((r) => { if (!batal) setOngkirHariIni(r); });
+  return () => { batal = true; };
+}, [outletIdTerpilih]);
 
 const filteredOutlets = useMemo(() => {
   if (!outletSearch) return [];
@@ -1584,6 +1611,11 @@ const filteredProducts = useMemo(() => cariBarang(productSearch, indeksAktif, 60
               <option value="EXPRESS">Express</option>
               <option value="SAME DAY">Same Day</option>
             </select>
+            {shippingRequest === 'REGULER ONGKIR' && ongkirHariIni && (
+              <p className="mt-2 text-sm text-green-800 bg-green-50 border border-green-200 rounded-lg px-3 py-2">
+                ✓ Ongkir sudah dikenakan di order hari ini (order {ongkirHariIni.orderId.slice(0, 8).toUpperCase()}), order ini tidak kena ongkir lagi.
+              </p>
+            )}
             {shippingRequest === 'EXPRESS' && (
               <div className="mt-2">
                 <label htmlFor="so-ongkir" className="block mb-1 text-sm font-semibold">Ongkir Express (Rp) *</label>
