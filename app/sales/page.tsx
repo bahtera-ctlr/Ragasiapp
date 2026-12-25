@@ -1394,7 +1394,8 @@ function salinPengganti(items: RbkItem[]) {
   copyPenawaran(selectedOutlet?.name ?? '', barisPenawaran(items));
 }
 
-/** Masukkan barang pengganti ke keranjang. Barang asli TETAP dicatat di RBK. */
+/** Outlet setuju barang pengganti → masuk keranjang, barang asli keluar dari RBK
+ *  (bila stok pengganti tidak cukup untuk semua, sisanya tetap di RBK). */
 function tambahPengganti(item: RbkItem, pengganti: Product) {
   const qtyMinta = item.unitType === 'box' ? item.qty * (pengganti.isi_box || 1) : item.qty;
   const inCart = cart.filter((c) => !c.isCustom && c.product?.id === pengganti.id).reduce((s, c) => s + c.qty, 0);
@@ -1403,11 +1404,28 @@ function tambahPengganti(item: RbkItem, pengganti: Product) {
     showNotification("Stok barang pengganti tidak cukup", "error");
     return;
   }
-  addProductToCart(pengganti, take, `pengganti ${item.product?.name ?? item.inputName}${item.inputLine ? ` (${item.inputLine})` : ''}`);
-  showNotification(
-    `${pengganti.name} x ${take} masuk keranjang${take < qtyMinta ? ` (stok hanya cukup ${take} dari ${qtyMinta})` : ''}. ${item.product?.name ?? 'Barang asli'} tetap dicatat di RBK.`,
-    "success"
-  );
+  const namaAsli = item.product?.name ?? item.inputName;
+  addProductToCart(pengganti, take, `pengganti ${namaAsli}${item.inputLine ? ` (${item.inputLine})` : ''}`);
+  if (take < qtyMinta) {
+    const satuan = item.product?.satuan || pengganti.satuan || 'unit';
+    setRbkItems((prev) =>
+      prev.map((r) =>
+        r.lineNo === item.lineNo
+          ? { ...r, qty: qtyMinta - take, unitType: 'satuan', satuanLabel: satuan, reason: 'stok_kurang' }
+          : r
+      )
+    );
+    showNotification(
+      `Berhasil menambahkan barang pengganti "${pengganti.name}" x ${take}. Stok pengganti hanya cukup ${take} dari ${qtyMinta}, sisa ${qtyMinta - take} ${satuan} ${namaAsli} tetap di RBK.`,
+      "success"
+    );
+  } else {
+    removeRbkItem(item.lineNo);
+    showNotification(
+      `Berhasil menambahkan barang pengganti "${pengganti.name}" x ${take}. ${namaAsli} dihapus dari RBK.`,
+      "success"
+    );
+  }
 }
 
 // Data barang yang sudah disiapkan untuk pencocokan teks pesanan
@@ -1935,7 +1953,7 @@ const filteredProducts = useMemo(() => cariBarang(productSearch, indeksAktif, 60
               return (
                 <div className="mt-2 rounded-lg bg-green-50 border border-green-200 p-2">
                   <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <div className="text-xs font-semibold text-green-800">💊 Pengganti (komposisi sama, stok ready) — klik untuk masuk keranjang:</div>
+                    <div className="text-xs font-semibold text-green-800">💊 Pengganti (komposisi sama, stok ready) — klik bila outlet setuju (masuk keranjang, keluar dari RBK):</div>
                     <button
                       type="button"
                       onClick={() => salinPengganti([item])}
