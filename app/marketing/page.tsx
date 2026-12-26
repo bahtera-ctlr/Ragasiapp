@@ -11,7 +11,8 @@ import type { ExportRow } from '@/lib/export';
 import { useAuth, useRoleCheck, useAutoRefresh } from '@/lib/hooks';
 import { LoadingSpinner, PageHeader } from '@/app/components/UIComponents';
 import ShippingBadge from '@/app/components/ShippingBadge';
-import { generateInvoicePDF, isBelumRelease, parseInvoiceItemsForPDF } from '@/lib/invoice-pdf';
+import { isBelumRelease, parseInvoiceItemsForPDF } from '@/lib/invoice-pdf';
+import LihatInvoice from '@/app/components/LihatInvoice';
 import { getFakturImages, FakturImage } from '@/lib/faktur-images';
 import { createDiscountRequest, getDiscountRequests, type DiscountRequest, getInvoiceFilterOptionsReadOnly, getFilteredInvoiceHistoryReadOnly, type InvoiceHistory } from '@/lib/discount-requests';
 import { getSalesReport } from '@/lib/sales-report';
@@ -204,6 +205,8 @@ export default function MarketingDashboard() {
   const [editingInvoice, setEditingInvoice] = useState<MarketingInvoice | null>(null);
   // Invoice yang barangnya sedang diubah (± Item)
   const [ubahItemInvoice, setUbahItemInvoice] = useState<MarketingInvoice | null>(null);
+  // Tampilan invoice berbentuk gambar (Download PDF / Kirim Gambar ke outlet)
+  const [lihatInvoice, setLihatInvoice] = useState<MarketingInvoice | null>(null);
   const [editNotes, setEditNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
@@ -779,7 +782,7 @@ export default function MarketingDashboard() {
   };
 
   const handleDownloadPDF = (invoice: MarketingInvoice) => {
-    generateInvoicePDF(invoice);
+    setLihatInvoice(invoice);
   };
 
   const handleShareWhatsApp = (invoice: MarketingInvoice) => {
@@ -1120,7 +1123,7 @@ Terima kasih!
                         onClick={() => handleDownloadPDF(invoice)}
                         className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors text-sm"
                       >
-                        📥 PDF
+                        📄 Invoice
                       </button>
                       {isBelumRelease(invoice) && (
                         <button
@@ -1138,6 +1141,8 @@ Terima kasih!
             )}
           </div>
         )}
+
+        {lihatInvoice && <LihatInvoice invoice={lihatInvoice} onTutup={() => setLihatInvoice(null)} />}
 
         {ubahItemInvoice && (
           <UbahItemOrder
@@ -2502,7 +2507,7 @@ Terima kasih!
                 onClick={() => handleDownloadPDF(detailInvoice)}
                 className="flex-1 font-medium py-2 px-4 rounded-lg transition-colors text-white bg-red-600 hover:bg-red-700"
               >
-                📥 Download PDF
+                📄 Lihat / Kirim Invoice
               </button>
               
               <button
