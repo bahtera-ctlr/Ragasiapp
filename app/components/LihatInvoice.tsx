@@ -53,7 +53,14 @@ function gambarInvoice(invoice: InvoiceUntukLihat, baris: Baris[]): HTMLCanvasEl
     ['NIO / ME', `${outlet.NIO || outlet.nio || '-'} / ${outlet.me || '-'}`],
     ['Status', promo ? LABEL_ORDER_PROMO[promo] : invoice.pb ? 'PB (Promo Bundling)' : 'Regular'],
   ];
-  const namaBarang = baris.map((b, i) => pecah(`${i + 1}. ${b.nama}`, huruf(14, true), L - 2 * T));
+  const teksQty = (b: Baris) => `× ${b.qty.toLocaleString('id-ID')}`;
+  const namaBarang = baris.map((b, i) => {
+    const n = pecah(`${i + 1}. ${b.nama}`, huruf(14, true), L - 2 * T);
+    c.font = huruf(14, true);
+    const sisa = c.measureText(`${n[n.length - 1]}  ${teksQty(b)}`).width;
+    if (sisa > L - 2 * T) n.push(''); // qty tidak muat di baris terakhir nama → baris sendiri
+    return n;
+  });
   const tinggiBarang = namaBarang.map((n) => n.length * 18 + 26);
 
   const kepala = 34 + (belum ? 28 : 0) + 18 + namaOutlet.length * 22 + info.length * 19 + 10;
@@ -96,13 +103,22 @@ function gambarInvoice(invoice: InvoiceUntukLihat, baris: Baris[]): HTMLCanvasEl
 
   baris.forEach((b, i) => {
     let yy = y + 18;
-    for (const n of namaBarang[i]) { tulis(n, T, yy, huruf(14, true), '#111827'); yy += 18; }
-    const rincian = b.harga > 0 ? `${b.qty} × ${rp(b.harga)}` : `${b.qty}`;
-    tulis(rincian, T, yy + 1, huruf(13), '#4b5563');
+    const nm = namaBarang[i];
+    nm.forEach((n, k) => {
+      tulis(n, T, yy, huruf(14, true), '#111827');
+      if (k === nm.length - 1) {
+        c.font = huruf(14, true);
+        const x = n ? T + c.measureText(n).width + 8 : T;
+        tulis(teksQty(b), x, yy, huruf(14, true), '#1d4ed8');
+      }
+      yy += 18;
+    });
+    const rincian = b.harga > 0 ? rp(b.harga) : '';
+    if (rincian) tulis(rincian, T, yy + 1, huruf(13), '#111827');
     if (b.diskon > 0) {
       c.font = huruf(13);
-      const lebar = c.measureText(rincian).width;
-      tulis(`disk ${b.diskon.toLocaleString('id-ID')}%`, T + lebar + 8, yy + 1, huruf(13, true), '#dc2626');
+      const lebar = rincian ? c.measureText(rincian).width + 8 : 0;
+      tulis(`disk ${b.diskon.toLocaleString('id-ID')}%`, T + lebar, yy + 1, huruf(13, true), '#dc2626');
     }
     tulis(rp(b.subtotal), L - T, yy + 1, huruf(14, true), '#111827', 'right');
     y += tinggiBarang[i];
