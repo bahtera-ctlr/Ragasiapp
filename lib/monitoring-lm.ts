@@ -71,3 +71,37 @@ export async function simpanCatatanLM(noOutlet: string, catatan: string, nama: s
   const { error } = await supabase.from('lm_catatan').insert({ no_outlet: noOutlet, catatan, dibuat_oleh_nama: nama || null });
   if (error) throw new Error(error.message);
 }
+
+export interface BayarManual {
+  no_outlet: string;
+  jumlah: number;
+  dibuat_oleh_nama: string | null;
+  updated_at: string;
+}
+
+/** Pembayaran yang diisi manual Keuangan untuk satu tanggal pembanding (per outlet). */
+export async function ambilBayarManual(tanggalAwal: string): Promise<Record<string, BayarManual>> {
+  const { data, error } = await supabase
+    .from('lm_bayar_manual')
+    .select('no_outlet,jumlah,dibuat_oleh_nama,updated_at')
+    .eq('tanggal_awal', tanggalAwal)
+    .limit(5000);
+  if (error) throw new Error(error.message);
+  const hasil: Record<string, BayarManual> = {};
+  for (const b of (data || []) as BayarManual[]) hasil[b.no_outlet] = { ...b, jumlah: Number(b.jumlah) };
+  return hasil;
+}
+
+/** Simpan angka manual; jumlah null = hapus (kembali ke angka otomatis). */
+export async function simpanBayarManual(noOutlet: string, tanggalAwal: string, jumlah: number | null, nama: string): Promise<void> {
+  if (jumlah === null) {
+    const { error } = await supabase.from('lm_bayar_manual').delete().eq('no_outlet', noOutlet).eq('tanggal_awal', tanggalAwal);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  const { error } = await supabase.from('lm_bayar_manual').upsert(
+    { no_outlet: noOutlet, tanggal_awal: tanggalAwal, jumlah, dibuat_oleh_nama: nama || null, updated_at: new Date().toISOString() },
+    { onConflict: 'no_outlet,tanggal_awal' },
+  );
+  if (error) throw new Error(error.message);
+}

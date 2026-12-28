@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ambilCatatanLM, ambilMonitoringLM, daftarSnapshot, simpanCatatanLM,
-  BATAS_LM_HARI, BarisLM, CatatanLM,
+  ambilCatatanLM, ambilMonitoringLM, daftarSnapshot, simpanCatatanLM, ambilBayarManual, simpanBayarManual,
+  BATAS_LM_HARI, BarisLM, CatatanLM, BayarManual,
 } from '@/lib/monitoring-lm';
 import { downloadCSV } from '@/lib/invoice-report';
 
@@ -29,6 +29,8 @@ export default function MonitoringLM({ namaPengguna }: { namaPengguna: string })
   const [edit, setEdit] = useState<{ outlet: string; teks: string } | null>(null);
   const [menyimpan, setMenyimpan] = useState(false);
   const [riwayat, setRiwayat] = useState<string | null>(null);
+  const [manual, setManual] = useState<Record<string, BayarManual>>({});
+  const [editBayar, setEditBayar] = useState<{ outlet: string; teks: string } | null>(null);
 
   // Tanggal foto terbaru = kondisi "sekarang" (upload Cek Faktur terakhir)
   const kini = tanggalList[0] || '';
@@ -51,8 +53,11 @@ export default function MonitoringLM({ namaPengguna }: { namaPengguna: string })
     setMemuat(true); setGalat('');
     try {
       const data = await ambilMonitoringLM(tgl);
-      setBaris(data);
       setCatatan(await ambilCatatanLM(data.map((b) => b.no_outlet)));
+      let m: Record<string, BayarManual> = {};
+      try { m = await ambilBayarManual(tgl); } catch { /* tabel manual belum dibuat → pakai otomatis */ }
+      setManual(m);
+      setBaris(data);
     } catch (e) {
       setGalat(`Gagal memuat: ${(e as Error).message}`);
     } finally {
@@ -61,6 +66,8 @@ export default function MonitoringLM({ namaPengguna }: { namaPengguna: string })
   }, []);
 
   useEffect(() => { muat(awal); }, [awal, muat]);
+
+  const bayarDari = useCallback((b: BarisLM) => manual[b.no_outlet]?.jumlah ?? b.bayar, [manual]);
 
   const daftarMe = useMemo(() => [...new Set(baris.map((b) => b.me || '-'))].sort(), [baris]);
   const tampil = useMemo(() => {
@@ -71,9 +78,25 @@ export default function MonitoringLM({ namaPengguna }: { namaPengguna: string })
   }, [baris, filterMe, cari]);
 
   const total = useMemo(() => tampil.reduce((s, b) => ({
-    awal: s.awal + b.saldo_awal, kini: s.kini + b.saldo_kini, bayar: s.bayar + b.bayar,
+    awal: s.awal + b.saldo_awal, kini: s.kini + b.saldo_kini, bayar: s.bayar + bayarDari(b),
     lunas: s.lunas + (b.saldo_kini <= 0 ? 1 : 0),
-  }), { awal: 0, kini: 0, bayar: 0, lunas: 0 }), [tampil]);
+  }), { awal: 0, kini: 0, bayar: 0, lunas: 0 }), [tampil, bayarDari]);
+
+  const simpanBayar = async () => {
+    if (!editBayar) return;
+    const bersih = editBayar.teks.replace(/[^\d]/g, '');
+    const jumlah = bersih === '' ? null : Number(bersih);
+    setMenyimpan(true);
+    try {
+      await simpanBayarManual(editBayar.outlet, awal, jumlah, namaPengguna);
+      setManual(await ambilBayarManual(awal));
+      setEditBayar(null);
+    } catch (e) {
+      alert(`Gagal menyimpan pembayaran: ${(e as Error).message}`);
+    } finally {
+      setMenyimpan(false);
+    }
+  };
 
   const simpan = async () => {
     if (!edit || !edit.teks.trim()) return;
@@ -99,7 +122,7 @@ export default function MonitoringLM({ namaPengguna }: { namaPengguna: string })
       ` ${angka(b.saldo_awal)} `, b.saldo_kini <= 0 ? ' LUNAS ' : ` ${angka(b.saldo_kini)} `,
       String(b.jumlah_lm), String(b.max_usia), String(b.max_due),
       (catatan[b.no_outlet]?.[0]?.catatan || '').replace(/\s*\n\s*/g, ' '),
-      b.bayar > 0 ? ` ${angka(b.bayar)} ` : ` TIDAK ADA pembayaran dari tgl ${periode} `,
+      bayarDari(b) > 0 ? ` ${angka(bayarDari(b))} ` : ` TIDAK ADA pembayaran dari tgl ${periode} `,
     ].map(sel).join(';'));
     downloadCSV('\uFEFF' + [kepala.map(sel).join(';'), ...isi].join('\n'), `KLM ${tglPendek(kini).split('/').reverse().join('')}.csv`);
   };
@@ -222,8 +245,35 @@ export default function MonitoringLM({ namaPengguna }: { namaPengguna: string })
                           </div>
                         )}
                       </td>
-                      <td className={`px-3 py-2 text-right whitespace-nowrap ${b.bayar > 0 ? 'text-green-400 font-semibold' : 'text-gray-500 text-xs'}`}>
-                        {b.bayar > 0 ? angka(b.bayar) : 'Tidak ada pembayaran'}
+                      <td className="px-3 py-2 text-right whitespace-nowrap">
+                        {editBayar?.outlet === b.no_outlet ? (
+                          <div className="flex flex-col items-end gap-1">
+                            <input autoFocus inputMode="numeric" value={editBayar.teks}
+                              onChange={(e) => setEditBayar({ outlet: b.no_outlet, teks: e.target.value })}
+                              onKeyDown={(e) => { if (e.key === 'Enter') simpanBayar(); if (e.key === 'Escape') setEditBayar(null); }}
+                              placeholder="kosong = otomatis"
+                              className="w-36 bg-gray-800 border border-gray-600 rounded px-2 py-1 text-right" />
+                            <div className="flex gap-2">
+                              <button onClick={simpanBayar} disabled={menyimpan}
+                                className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-3 py-1 rounded text-xs">{menyimpan ? '…' : 'Simpan'}</button>
+                              <button onClick={() => setEditBayar(null)} className="bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded text-xs">Batal</button>
+                            </div>
+                            <span className="text-[11px] text-gray-500">otomatis: {b.bayar > 0 ? angka(b.bayar) : '0'}</span>
+                          </div>
+                        ) : (
+                          <div>
+                            <span className={bayarDari(b) > 0 ? 'text-green-400 font-semibold' : 'text-gray-500 text-xs'}>
+                              {bayarDari(b) > 0 ? angka(bayarDari(b)) : 'Tidak ada pembayaran'}
+                            </span>
+                            {manual[b.no_outlet] && (
+                              <p className="text-[11px] text-amber-300 mt-1">
+                                ✍️ manual{manual[b.no_outlet].dibuat_oleh_nama ? ` · ${manual[b.no_outlet].dibuat_oleh_nama}` : ''} · {waktu(manual[b.no_outlet].updated_at)}
+                              </p>
+                            )}
+                            <button onClick={() => setEditBayar({ outlet: b.no_outlet, teks: manual[b.no_outlet] ? angka(manual[b.no_outlet].jumlah) : '' })}
+                              className="block ml-auto mt-1 text-xs text-blue-400 hover:underline">✏️ {manual[b.no_outlet] ? 'Ubah' : 'Isi manual'}</button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
