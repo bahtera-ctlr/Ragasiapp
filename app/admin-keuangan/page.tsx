@@ -14,6 +14,7 @@ import ShippingBadge from '@/app/components/ShippingBadge';
 import InvoiceAgingTable from '@/app/components/InvoiceAgingTable';
 import DataOutletManager from '@/app/components/DataOutletManager';
 import NotifOrderBaru from '@/app/components/NotifOrderBaru';
+import MonitoringLM from '@/app/components/MonitoringLM';
 
 type KeuanganInvoice = {
   id?: string;
@@ -43,7 +44,7 @@ export default function AdminKeuanganDashboard() {
 
   const [invoices, setInvoices] = useState<KeuanganInvoice[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [tab, setTab] = useState<'invoices' | 'daftar-karyawan' | 'laporan-penjualan' | 'cek-faktur' | 'data-outlet'>('invoices');
+  const [tab, setTab] = useState<'invoices' | 'daftar-karyawan' | 'laporan-penjualan' | 'cek-faktur' | 'monitoring-lm' | 'data-outlet'>('invoices');
   const [isLoading, setIsLoading] = useState(true);
   const [releaseLoading, setReleaseLoading] = useState(false);
   const [releaseSuccess, setReleaseSuccess] = useState<string | null>(null);
@@ -464,6 +465,7 @@ Generated: ${new Date().toLocaleString('id-ID')}
     { key: 'invoices', label: 'Invoice Management', icon: '🧾' },
     { key: 'laporan-penjualan', label: 'Laporan Penjualan', icon: '📊' },
     { key: 'cek-faktur', label: 'Cek Faktur', icon: '📋' },
+    { key: 'monitoring-lm', label: 'Monitoring Faktur LM', icon: '⏰' },
     { key: 'data-outlet', label: 'Data Outlet', icon: '🏪' },
     { key: 'daftar-karyawan', label: 'Daftar Karyawan', icon: '👥' },
   ];
@@ -509,6 +511,17 @@ Generated: ${new Date().toLocaleString('id-ID')}
               subtitle="Upload & kelola data usia faktur piutang seluruh outlet"
             />
             <InvoiceAgingTable canUpload={true} />
+          </div>
+        )}
+
+        {/* Monitoring Faktur LM */}
+        {tab === 'monitoring-lm' && (
+          <div>
+            <PageHeader
+              title="Monitoring Faktur LM"
+              subtitle="Outlet dengan faktur lewat jatuh tempo, hasil kunjungan & collection ME"
+            />
+            <MonitoringLM namaPengguna={String(userProfile?.full_name || userProfile?.name || userProfile?.email || '')} />
           </div>
         )}
 

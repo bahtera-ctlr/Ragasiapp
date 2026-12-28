@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { simpanSnapshotAging } from './monitoring-lm';
 import { parseNumber } from './outlets';
 
 export interface InvoiceAgingRow {
@@ -232,6 +233,9 @@ export async function uploadInvoiceAgingData(csvContent: string) {
   if (!result.success) {
     throw new Error(result.message);
   }
+
+  // Foto saldo harian untuk Monitoring Faktur LM (hitung pembayaran antar upload)
+  await simpanSnapshotAging();
 
   return {
     success: true,
