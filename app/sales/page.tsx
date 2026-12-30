@@ -177,6 +177,8 @@ const [resultModal, setResultModal] = useState<{
 // ---- Rekap Barang Kosong (RBK) ----
 const [rbkItems, setRbkItems] = useState<RbkItem[]>([]);
 const [rbkBatchId, setRbkBatchId] = useState<string>(() => newBatchId());
+// Kode unik Post Order: tetap sama selama keranjang ini belum berhasil disimpan (anti order dobel)
+const orderKey = useRef<string>(newBatchId());
 const rbkSeq = useRef(1);
 const [rbkFixLine, setRbkFixLine] = useState<number | null>(null);
 const [rbkFixSearch, setRbkFixSearch] = useState("");
@@ -1059,6 +1061,7 @@ function handleAddItem() {
 
   // SUBMIT ORDER
   function resetAfterSubmit() {
+    orderKey.current = newBatchId();
     setCart([]);
     setSelectedOutlet(null);
     setOutletSearch("");
@@ -1161,6 +1164,25 @@ function handleAddItem() {
     return;
   }
 
+  // Outlet ini baru saja punya order dengan isi yang sama? Minta konfirmasi dulu.
+  const { data: kembar, error: kembarError } = await supabase.rpc('cek_order_kembar', {
+    p_outlet_id: String(selectedOutlet.id),
+    p_items: cart.filter((c) => !c.isCustom && c.product).map((c) => ({ product_id: c.product!.id, quantity: c.qty })),
+  });
+  if (kembarError) console.warn('cek_order_kembar:', kembarError.message);
+  const daftarKembar = (kembar ?? []) as { dibuat: string; total: number; jumlah_barang: number; jumlah_sama: number }[];
+  if (daftarKembar.length > 0) {
+    const daftar = daftarKembar.map((k) =>
+      `• ${new Date(k.dibuat).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' })} — ` +
+      `Rp ${Math.round(k.total).toLocaleString('id-ID')} (${k.jumlah_sama} dari ${k.jumlah_barang} barang sama)`
+    ).join("\n");
+    const lanjut = window.confirm(
+      `⚠️ KEMUNGKINAN ORDER DOBEL\n\n${selectedOutlet.name} sudah punya order dengan isi yang sama:\n${daftar}\n\n` +
+      `Tekan BATAL untuk mengecek dulu di halaman Marketing, atau OK bila memang order baru.`
+    );
+    if (!lanjut) return;
+  }
+
   // Cek ulang tepat sebelum simpan: mungkin ME lain baru saja order ke outlet ini dengan ongkir
   let ongkirOrder = ongkir;
   if (shippingRequest === 'REGULER ONGKIR') {
@@ -1198,46 +1220,89 @@ function handleAddItem() {
     ...(jenisOrder !== 'REGULER' && !item.isCustom ? { promo: jenisOrder } : {}),
   }));
 
-  let firstOrderId: string | null = null;
-
-  for (let i = 0; i < chunks.length; i++) {
-    const chunk = chunks[i];
+  const daftarInvoice = chunks.map((chunk, i) => {
     const withOngkir = i === 0 && ongkirOrder > 0;
-    const chunkTotal = chunk.reduce((acc, item) => acc + item.subtotal, 0) + (withOngkir ? ongkirOrder : 0);
-    const payload = withOngkir ? [...toPayload(chunk), ongkirLine] : toPayload(chunk);
+    return {
+      total: chunk.reduce((acc, item) => acc + item.subtotal, 0) + (withOngkir ? ongkirOrder : 0),
+      items: withOngkir ? [...toPayload(chunk), ongkirLine] : toPayload(chunk),
+    };
+  });
 
-    const { data, error } = await supabase.rpc("create_sales_order_v2", {
-      p_outlet_id: selectedOutlet.id,
-      p_total: chunkTotal,
-      p_items: payload,
-      p_shipping_request: shippingRequest,
+  const pesanGagal = (pesan: string) =>
+    (pesan || "Terjadi kesalahan saat memproses order").replace(/Produk ID ([a-f0-9\-]+)/gi, (_match, uuid) => {
+      const cartItem = cart.find(item => item.product?.id === uuid);
+      return `Produk ${cartItem?.product?.name || uuid}`;
     });
 
-    if (error) {
-      console.error(error);
-      let errorMessage = error.message || "Terjadi kesalahan saat memproses order";
-      if (putusJaringan(errorMessage)) {
-        errorMessage = "Sambungan terputus saat menyimpan, jadi belum pasti order ini masuk atau tidak. Cek dulu di halaman Marketing sebelum menekan Post Order lagi, supaya order tidak dobel.";
-      }
-      if (errorMessage.includes("Stok tidak mencukupi")) {
-        errorMessage = errorMessage.replace(/Produk ID ([a-f0-9\-]+)/gi, (_match, uuid) => {
-          const cartItem = cart.find(item => item.product?.id === uuid);
-          return `Produk ${cartItem?.product?.name || uuid}`;
-        });
-      }
-      setResultModal({
-        type: "error",
-        title: `Gagal Post Order (Invoice ${i + 1} dari ${chunks.length})`,
-        message: errorMessage,
-      });
-      return;
-    }
+  let firstOrderId: string | null = null;
+  let sudahAda = false;
+  let totalOrder = total + ongkirOrder;
 
-    if (!firstOrderId) {
-      const row = (Array.isArray(data) ? data[0] : data) as { order_id?: string } | null;
-      firstOrderId = row?.order_id ?? null;
+  // Semua invoice disimpan sekaligus: satu gagal → semua batal. Kode yang sama tidak membuat order baru.
+  const { data: hasil, error: batchError } = await supabase.rpc('create_sales_order_batch', {
+    p_batch_key: orderKey.current,
+    p_outlet_id: String(selectedOutlet.id),
+    p_shipping_request: shippingRequest,
+    p_orders: daftarInvoice,
+  });
+
+  if (!batchError) {
+    const res = (hasil ?? {}) as { order_ids?: string[]; sudah_ada?: boolean; total?: number; ongkir?: number };
+    firstOrderId = res.order_ids?.[0] ?? null;
+    if (res.sudah_ada) {
+      // Post sebelumnya ternyata sudah masuk: tampilkan nilai yang benar-benar tersimpan
+      sudahAda = true;
+      totalOrder = Number(res.total ?? totalOrder);
+      ongkirOrder = Number(res.ongkir ?? ongkirOrder);
     }
+  } else if (batchError.code === 'PGRST202') {
+    // database/order-anti-dobel.sql belum dijalankan → cara lama, satu per satu.
+    // Barang yang sudah masuk dikeluarkan dari keranjang supaya Post ulang tidak dobel.
+    for (let i = 0; i < daftarInvoice.length; i++) {
+      const { data, error } = await supabase.rpc("create_sales_order_v2", {
+        p_outlet_id: selectedOutlet.id,
+        p_total: daftarInvoice[i].total,
+        p_items: daftarInvoice[i].items,
+        p_shipping_request: shippingRequest,
+      });
+      if (error) {
+        console.error(error);
+        const masuk = new Set(chunks.slice(0, i).flat());
+        if (masuk.size > 0) setCart((prev) => prev.filter((item) => !masuk.has(item)));
+        setResultModal({
+          type: "error",
+          title: `Gagal Post Order (Invoice ${i + 1} dari ${chunks.length})`,
+          message:
+            (putusJaringan(error.message)
+              ? "Sambungan terputus saat menyimpan, jadi belum pasti invoice ini masuk atau tidak. Cek dulu di halaman Marketing sebelum menekan Post Order lagi, supaya order tidak dobel."
+              : pesanGagal(error.message)) +
+            (masuk.size > 0 ? `\n\n${i} invoice pertama SUDAH masuk dan barangnya sudah dikeluarkan dari keranjang. Yang tersisa di keranjang belum masuk.${ongkirOrder > 0 ? ' Ongkir sudah ditagih di invoice pertama.' : ''}` : ''),
+        });
+        return;
+      }
+      if (!firstOrderId) {
+        const row = (Array.isArray(data) ? data[0] : data) as { order_id?: string } | null;
+        firstOrderId = row?.order_id ?? null;
+      }
+    }
+  } else {
+    console.error(batchError);
+    let title = "Gagal Post Order";
+    let message: string;
+    if (batchError.message.includes('ORDER_SUDAH_MASUK_ISI_BEDA')) {
+      orderKey.current = newBatchId();
+      title = "Order Sebelumnya Sudah Masuk";
+      message = "Post Order sebelumnya dari keranjang ini ternyata SUDAH masuk, sedangkan isi keranjang sekarang berbeda. Perubahan ini BELUM disimpan. Cek order tersebut di halaman Marketing dan ubah lewat ± Item, supaya order tidak dobel.";
+    } else if (putusJaringan(batchError.message)) {
+      message = "Sambungan terputus, jadi belum pasti order ini masuk atau tidak. Tekan Post Order lagi TANPA mengubah keranjang: bila ternyata sudah masuk, order tidak akan dibuat dua kali.";
+    } else {
+      message = `${pesanGagal(batchError.message)}\n\nTidak ada invoice yang tersimpan. Perbaiki keranjang, lalu Post Order lagi.`;
+    }
+    setResultModal({ type: "error", title, message });
+    return;
   }
+  // Keranjang ini sudah tersimpan: order berikutnya memakai kode baru
+  orderKey.current = newBatchId();
 
   // Order sudah aman tersimpan → baru catat barang kosong ke RBK.
   // Jika RBK gagal, order TIDAK dibatalkan; daftar barang kosong dibiarkan agar bisa disimpan ulang.
@@ -1247,7 +1312,7 @@ function handleAddItem() {
   const orderData = {
     outlet: selectedOutlet,
     items: cart,
-    total: total + ongkirOrder,
+    total: totalOrder,
     invoiceCount: chunks.length,
     shipping: shippingRequest,
     ongkir: ongkirOrder,
@@ -1255,6 +1320,7 @@ function handleAddItem() {
   };
 
   const messages: string[] = [];
+  if (sudahAda) messages.push('Order ini ternyata sudah masuk pada Post sebelumnya, jadi tidak dibuat dua kali.');
   if (chunks.length > 1) {
     messages.push(`${cart.length} item dipecah otomatis menjadi ${chunks.length} invoice untuk ${selectedOutlet.name}.`);
   }
